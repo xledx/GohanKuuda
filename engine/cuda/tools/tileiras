@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 xledx
 # w20n: stands in for NVIDIA's tileiras (Tile IR -> cubin). On s2c both are the same module text (s2c_rtc.h), so it is copied.
 in=""; out=""
 while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift;; -*) ;; *) in=$1;; esac; shift; done

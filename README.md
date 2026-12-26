@@ -50,8 +50,14 @@ Copper bars, plasma, a rotozoomer, a tunnel and metaballs. Drawn at 480x270 and 
 
 Polygons, shaders, shadows, reflections, motion blur and 200,000 particles.
 
-The pictures and the music of all three videos were computed by programs written in the style of CUDA, on the CPU of the same 2015 iMac (Intel Core i7-5775R). The GPU and pseudo VRAM were not used.
-The programs for these videos are not included in this repository. The videos were not computed in real time.
+**[Test No. 4: FACTORY, a real-time megademo (2 minutes 53 seconds; flashing lights)](https://www.youtube.com/watch?v=rffAoymESNg)**
+
+[![An old factory in sepia: two workers raising hammers at an anvil, a faint clock face, and machine code scrolling on the left](docs/demo_no4.jpg)](https://www.youtube.com/watch?v=rffAoymESNg)
+
+Hammers, presses, gears and workers all follow the same musical score. The text on the left is the program's own machine code.
+
+The pictures and the music of all four videos were computed by programs written in the style of CUDA, on the CPU of the same 2015 iMac (Intel Core i7-5775R). The GPU and pseudo VRAM were not used.
+The programs for these videos are not included in this repository. The videos are not recordings of real-time playback. The No. 4 program also runs in real time in its own window, where it lowers the level of detail when the load is high; its video was exported from the same program at a fixed level of detail.
 
 ## Requirements
 

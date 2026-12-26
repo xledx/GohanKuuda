@@ -1,0 +1,411 @@
+# GohanKuuda specification
+
+[日本語](SPECIFICATION.ja.md)
+
+- Covers: menu v6.12 (version of 26 December 2026)
+- State: **experimental and for research. Every part is unfinished, including pseudo VRAM.** This specification can change without notice.
+- Purpose: experiments and research on running CUDA-style computations on the GPU of an Intel iMac.
+- GohanKuuda is not NVIDIA CUDA. It is not affiliated with, approved by or endorsed by NVIDIA.
+
+This document describes how the program behaves now. It is not a goal or a plan.
+Where the document and the program differ, the document is wrong.
+
+## Contents
+
+1. [Overview](#1-overview)
+2. [Converter](#2-converter)
+3. [Available functions](#3-available-functions)
+4. [Choosing GPU or CPU](#4-choosing-gpu-or-cpu)
+5. [Pseudo VRAM](#5-pseudo-vram)
+6. [Resident service](#6-resident-service)
+7. [Menu](#7-menu)
+8. [Environment variables](#8-environment-variables)
+9. [Safety rules](#9-safety-rules)
+10. [Limits and what is not checked](#10-limits-and-what-is-not-checked)
+11. [Thanks to the sources](#11-thanks-to-the-sources)
+
+## 1. Overview
+
+| Part | Role | Source |
+|---|---|---|
+| Converter | Reads a `.cu` file and makes a program that runs on a Mac | `engine/cuda/s2cc.cpp` |
+| Runtime | Memory, kernel launches, synchronization, pseudo VRAM | `engine/cuda/runtime/` |
+| Headers | Independent rewrites that stand in for `cuda_runtime.h` and others | `engine/cuda/include/` |
+| Resident service | Watches the inbox folder, builds and runs one job at a time | `app/gohankuuda_resident.cpp` |
+| Menu | Starts the service from the menu bar, changes settings, opens results | `app/GohanKuudaMenu.mm` |
+| Memory probe | Asks Metal how much GPU memory there is | `app/gohankuuda_memprobe.mm` |
+
+```text
+Menu ── settings ──> Service ──> Converter ──> Built program ──> GPU (Metal) or CPU
+  ^                     |                           |
+  └────── status ───────┘                           └──> Pseudo VRAM (chosen disk)
+```
+
+The converter and the programs it builds also work on their own, without the service and the menu.
+
+## 2. Converter
+
+### Usage
+
+```bash
+s2cc file.cu [more .cu / .cpp / .c] [-o program] [-Idir] [-DNAME] [-O2] [-cpu-only] [-devices=N]
+```
+
+| Option | Meaning |
+|---|---|
+| `-o program` | Name of the program to build |
+| `-Idir` | Folder to search for included files |
+| `-DNAME`, `-DNAME=value` | Macro definition |
+| `-O2` and so on | Passed on to the C++ compiler |
+| `-cpu-only` | Builds a CPU program without Metal |
+| `-devices=N` | 1 to 8. CPU only: shows N devices to the program. It does not make it faster |
+
+- Inputs are `.cu`, `.cpp`, `.cc`, `.cxx` and `.c`. Unknown options and other file types are refused.
+- clang is required. Other C++ compilers are refused because the results of number conversions differ.
+- The input `.cu` file is not changed. Intermediate files stay in `build/s2c/`.
+- If a program names a `.fatbin`, `.cubin` or `.ptx` file, a stand-in file may be written next to the input. It does not contain NVIDIA machine code.
+
+### How CUDA is expressed in Metal
+
+| CUDA | In Metal |
+|---|---|
+| `kernel<<<grid, block, shmem>>>(...)` | The launch shape is stored, then a function of the same name is called |
+| Template kernels | Made at run time for the types that are used |
+| `threadIdx`, `blockIdx` and so on | Thread position values |
+| `__shared__`, `__syncthreads()` | Threadgroup memory and barrier |
+| `__constant__`, `__device__` variables | Extra buffers |
+| Atomics | Metal atomics. Floating-point addition and others use a compare-and-swap loop |
+| Warp operations | SIMD-group operations with 32 lanes. Emulated in threadgroup memory on GPUs with another width |
+| `double` | Stored as 8 bytes and computed as double precision with 32-bit integers |
+| `grid.sync()` | Split into two launches, before and after the sync, for simple kernels only |
+
+Floating point favors correctness over speed by default (Metal fast math is off).
+
+### The device a program sees
+
+| Item | GPU | CPU |
+|---|---|---|
+| Compute capability | 5.3 | 6.0 |
+| Warp size | 32 | 32 |
+| Maximum threads per block | As reported by Metal | 1024 |
+| Shared memory | As reported by Metal | 48 KiB |
+| Device memory | Metal's recommended working set size | Based on main memory |
+
+These values do not stand for the model or the speed of any NVIDIA GPU.
+
+## 3. Available functions
+
+That a name exists does not mean that every use of it gives the same answer as CUDA. Functions that are missing stop the build.
+
+| Kind | Range | Runs on |
+|---|---|---|
+| CUDA Runtime | Memory, copies, streams, events, graphs, textures, surfaces, memory pools and others | — |
+| CUDA Driver (`cuda.h`) | In part. Kernels are looked up by name inside the program | — |
+| cuBLAS | Single and double axpy, dot, scal, copy, swap, nrm2, asum, amax, amin, gemv, gemm. No complex numbers | Single precision on the GPU when the GPU is selected, except swap, amax and amin. Those and double precision run on the CPU |
+| cuFFT | 1D, 2D, 3D and PlanMany. C2C, R2C, C2R, Z2Z, D2Z, Z2D | GPU for single precision when all lengths are powers of two, otherwise CPU |
+| cuRAND | Pseudorandom numbers and Sobol sequences (up to 16 dimensions, no scrambled Sobol) | Host calls on the CPU. Random numbers inside kernels also work on the GPU |
+| cuSPARSE | Product of a CSR matrix and a vector (SpMV) | GPU for single precision, 32-bit indices, no transpose. Otherwise CPU |
+| Thrust | Part of sort, reduce, scan, gather, scatter, transform and others | CPU |
+| CUB | BlockReduce in kernels (sum, max, min). Device-wide Transform, Find, SegmentedScan | BlockReduce on the GPU, device-wide ones on the CPU |
+| NVRTC, nvJitLink | Building at run time by converting the original source on the spot | Depends on the converted code |
+| OpenGL interop | Buffers only, by copying. No image textures | — |
+| Matrix parts (`mma.h`), CUDA Tile | In part | CUDA Tile on the CPU only |
+
+About the answers:
+
+- **Random numbers:** all pseudorandom generator types of cuRAND use XORWOW. The same seed does not give the same sequence as NVIDIA cuRAND.
+- **Matrices and FFTs:** answers are close but not always equal to NVIDIA's down to the last digit.
+- **NVRTC:** real PTX and machine code are neither produced nor loaded.
+- **Sharing memory between devices or processes:** CPU setting only. It is refused with the GPU setting.
+
+## 4. Choosing GPU or CPU
+
+### For the whole program
+
+1. `SSD2CUDA_DEVICE=cpu` selects the CPU, `gpu` the GPU.
+2. If nothing is set, the GPU is used when there is a Metal GPU, otherwise the CPU.
+3. With two or more GPUs, set `SSD2CUDA_GPU` to a number or part of a name. `list` shows them.
+
+### Kernels that run on the CPU even with the GPU setting
+
+A kernel with any of the following runs on the CPU, and the reason is shown once.
+
+- Functions whose error is too large in single precision (error functions, gamma functions, `log1p`, `expm1`, `sinpi` and others) and Bessel functions
+- Allocating memory inside a kernel (`malloc`, `new` and others)
+- Launching kernels from a kernel
+- `grid.sync()` that cannot be split into two launches, and cooperative groups over several GPUs
+- Virtual functions, and pointers to structures that contain pointers
+- Mipmapped textures, texture gather, cubemap surfaces
+- CUB other than BlockReduce, `cuda::barrier` and pipelines shared by several threads, CUDA Tile
+- `__threadfence_system()` and inline PTX. Inline PTX may not work on the CPU either
+- Kernels that Metal fails to compile, or does not compile within the time limit
+
+The limit for waiting for compilation is 30 seconds from the service, and none when a program runs on its own.
+With `SSD2CUDA_NO_CPU_FALLBACK=1` an error is returned instead of using the CPU.
+A kernel that cannot run on the CPU either shows the reason and returns `cudaErrorNotSupported`.
+
+## 5. Pseudo VRAM
+
+**This feature is experimental and unfinished.** It places large memory requested with `cudaMalloc` on a disk you choose.
+It is not real VRAM and is slower. It does not increase the VRAM of other apps.
+
+### How it works
+
+1. A single request of 256 MiB or more is placed in pseudo VRAM. Smaller ones stay in ordinary memory.
+2. A work file is created on the disk and its name is removed at once, so it is not visible in the folder.
+3. Its space is reserved first, then it is mapped into memory and handed to both GPU and CPU.
+4. When memory is freed, the file is cut to length 0 and closed. If the program ends suddenly, macOS frees the space, because the file has no name.
+
+One request cannot be larger than the GPU's largest buffer. Large amounts have to be split into several requests.
+
+### Where it can be placed
+
+- A writable APFS or HFS disk attached to this Mac, internal or external.
+- Network places, cloud-synced folders, read-only disks, disk images and disks of unknown type are not used.
+- The chosen disk is remembered by its unique ID as well as its name. Another disk with the same name is not written to.
+
+### Safe maximum
+
+The amount is worked out from the free space of each Mac. The menu and the service use the same formula.
+
+```text
+room to keep = the larger of 10 GiB and 1/10 of the disk, but at most 20 GiB
+               on the disk macOS swaps to, also keep as much as main memory
+maximum      = the smaller of (free space - room to keep) and (4 x main memory)
+suggested    = the smaller of (maximum / 2) and main memory
+```
+
+Results are rounded down to 1 GiB, or to 256 MiB when below 1 GiB.
+
+Example: on a Mac with 16 GiB of main memory, the maximum is at most 64 GiB and the suggestion at most 16 GiB, however much space is free.
+
+### When it refuses
+
+In these cases no memory is given and `cudaErrorMemoryAllocation` is returned. It never moves to another place silently.
+When the disk itself cannot be used (all rows except `low-space`), small requests outside pseudo VRAM are refused too.
+
+| State | Reason |
+|---|---|
+| `missing` | The folder or the disk is not found |
+| `changed` | A different disk from the one chosen, or it was reconnected |
+| `read-only` | It cannot be written to |
+| `unknown` | Unknown disk type, invalid setting, or a size beyond the limit |
+| `low-space` | Over the chosen amount, or it would use the room to keep |
+| `io-error` | Reading or writing failed |
+
+If reading or writing fails during a computation, for example because the disk was unplugged, `exit=fault` is written to the status file and the program ends. The answers of that computation cannot be used.
+
+## 6. Resident service
+
+```bash
+gohankuuda_resident ROOT ENGINE
+```
+
+`ROOT` holds the inbox and results, `ENGINE` the converter.
+
+### Folders and files
+
+| Name | Content |
+|---|---|
+| `inbox/` | Put a `.cu` file, or a folder with `.cu` files, here |
+| `work/` | Work in progress |
+| `outbox/date_time_name/` | Results |
+| `settings.txt` | Settings written by the menu |
+| `status.txt` | Current state, rewritten about every 2 seconds during a job |
+| `service.log` | Log of the service |
+| `stop_job` | Written by the menu to ask for a job to be stopped |
+
+A result folder holds `build.log` (build log), `run.log` (program output), `result.txt` (summary), `ssd2cuda.status` (program state), `src/` (the received source) and `program` (the built program). Some are missing when a job ended early or does not use CUDA functions.
+
+### Inbox rules
+
+- One job at a time, in order of name.
+- Names ending in `.cpu.cu` or `.cpu` run on the CPU, `.gpu.cu` or `.gpu` on the GPU, others as set.
+- Files changed less than 3 seconds ago are taken as still being copied and wait.
+- Names starting with a dot are ignored.
+- Accepted files move from the inbox to the result folder.
+
+### Time and order
+
+| Item | Value |
+|---|---|
+| Waiting when busy | While the 1-minute load average is 6 or more, for up to 10 minutes |
+| Priority of the computation | Low (nice 10) |
+| Build limit | 300 seconds |
+| Run limit | 60 seconds by default, 1 to 86400 seconds |
+
+### Main memory
+
+```text
+usable = free memory - the larger of 2 GiB and 1/8 of main memory
+cap    = the smaller of usable and the room on the disk
+budget = the smaller of the chosen amount and the cap
+```
+
+- When the cap is below 256 MiB, the service waits up to 10 minutes and does not run the job if that is still too little.
+- During a job, the memory used by the program and by any programs it starts is checked about 20 times a second. Over the budget, the job is stopped.
+- Memory that grows all at once between checks can exceed the budget for a short time until the job stops.
+- The GPU share is only reported to the program. On Macs where GPU and main memory are the same memory, GPU use counts toward the budget above.
+
+### Settings file
+
+| Name | Value | Meaning |
+|---|---|---|
+| `device` | `gpu`, `cpu` | Where jobs normally run |
+| `run_limit` | 1 to 86400 | Run limit in seconds |
+| `mem_limit_mib` | 0 or MiB | Main memory budget. 0 is automatic |
+| `mem_fraction` | 10 to 100 | Older form of the budget, in percent |
+| `disk_limit` | `off`, MiB, `max` | Amount of pseudo VRAM |
+| `disk_dir` | Folder | Place of pseudo VRAM |
+
+### Live guard for a running job
+
+Limits set in the menu also apply to the job that is running.
+
+| Change | Effect on the running job |
+|---|---|
+| Run limit | Applies when made shorter or longer. Stops the job if already exceeded |
+| Main memory budget | Stops the job if set below what it uses. Can be raised up to the cap at its start |
+| Pseudo VRAM amount | Stops the job if set below what it uses, or turned off. A larger amount applies from the next job |
+| Device, place of pseudo VRAM | From the next job |
+
+- A new value counts after it has stayed the same for 2 seconds. Small values passed while dragging a slider do not stop the job.
+- If the settings file cannot be read, the previous values stay in force.
+- "Stop this computation" in the menu works while a job is waiting, building or running. The job's name is written to `stop_job`, and only that job is stopped.
+- To stop, the program is asked to end, and is killed after about 1 second. For the run limit and when the service quits, it is about 5 seconds.
+- **Work already handed to the GPU cannot be taken back.** The GPU stays busy until the running kernel ends. Stopping a job was tested on the CPU only, not on the GPU.
+- Changed values, and the values when a job was stopped, are kept in `result.txt`.
+
+### Verdicts
+
+Written to `verdict` in `result.txt`.
+
+| Text | Meaning |
+|---|---|
+| `finished (exit 0)` | Ran to the end. It does not mean the answer is right |
+| `build failed (…)` | The build failed |
+| `run ended with exit N` | The program ended with an error code |
+| `run ended with over the time limit` | Over the run limit |
+| `run ended with over the memory budget` | Over the memory budget |
+| `run ended with over the pseudo VRAM limit` | Over the amount of pseudo VRAM |
+| `run ended with stopped from the menu` | Stopped from the menu. Before it ran: `stopped from the menu before run` |
+| `run ended with stopped` | Stopped because the service quit |
+| `no .cu file` | There was no `.cu` file |
+| `insufficient memory …`, `insufficient disk room …` | Not run, because there was still too little after waiting |
+| `interrupted …` | The previous service ended suddenly and the job did not finish |
+
+### How the service ends
+
+A service started from the menu ends with the menu. A second one does not run in the same place.
+
+| Code | Meaning |
+|---|---|
+| 0 | Ended normally |
+| 2 | Wrong usage, or the place does not exist |
+| 3 | Already running in the same place |
+| 4 | The converter is missing |
+
+## 7. Menu
+
+| Group | What it does |
+|---|---|
+| Compute | Choose a file and run it, stop the current computation, see the last result |
+| VRAM and pseudo VRAM (experimental) | Amount sliders, place, suggested amount |
+| Details | Use of GPU, memory and disk |
+| Records and folders | Opens the inbox, results and logs |
+| Settings | Start at login, run limit (60 seconds, 5 minutes, 10 minutes), language (Japanese, English), advanced |
+| Troubleshooting | Check the files, rebuild status and settings, show the version |
+
+- Pause (stop taking jobs) and Quit are at the bottom.
+- The menu bar shows the used and the chosen amount of pseudo VRAM.
+- The file check compares files with their fingerprints (SHA-256) from the build.
+- The place of pseudo VRAM cannot be changed during a job.
+- When a place is chosen, its write speed is measured with up to 128 MiB for about 2 seconds.
+- Pseudo VRAM is off at first.
+
+## 8. Environment variables
+
+For running programs on their own. The service sets them for its jobs.
+
+| Name | Default | Meaning |
+|---|---|---|
+| `SSD2CUDA_DEVICE` | automatic | `gpu` or `cpu` |
+| `SSD2CUDA_GPU` | automatic | GPU number, part of its name, or `list` |
+| `SSD2CUDA_REPORT_DEVICE` | none | `1` shows the device used |
+| `SSD2CUDA_NO_CPU_FALLBACK` | none | `1` does not fall back to the CPU |
+| `SSD2CUDA_FAST_MATH` | none | `1` uses Metal fast math. Answers can change |
+| `SSD2CUDA_COMPILE_LIMIT` | 30 from the service, otherwise 0 | Seconds to wait for GPU compilation. 0 is no limit |
+| `SSD2CUDA_STATUS` | none | Path of the status file |
+| `S2C_LOOP_LIMIT` | 16777216 | Limit for loops that may never end. 0 is no limit |
+| `SSD2CUDA_DISK` | none | Folder of pseudo VRAM |
+| `SSD2CUDA_DISK_MIN` | 268435456 (256 MiB) | Smallest request placed in pseudo VRAM |
+| `SSD2CUDA_DISK_RESERVE` | 10737418240 (10 GiB) | Free space to keep on the disk |
+| `SSD2CUDA_DISK_CAP` | none | Limit for all pseudo VRAM together |
+| `SSD2CUDA_DISK_ALLOW_INTERNAL` | none | `1` allows an internal disk |
+| `S2CC_VERBOSE` | none | `1` shows the commands the converter runs |
+
+`SSD2CUDA` was the name during development.
+
+## 9. Safety rules
+
+- **Endless computations:** loops on the GPU that may never end are counted per thread, stopped at a limit, and return `cudaErrorLaunchTimeout`. Long loops with a fixed count are not stopped. Long GPU work can freeze the screen.
+- **Amounts and time:** limits also apply to the running job and stop it when exceeded (chapter 6). This covers only jobs run by the service.
+- **Disk:** the chosen amount, the room to keep and the chosen disk are checked at every pseudo VRAM request.
+- **User settings:** the record of the chosen disk is kept in a folder only the user can write to.
+- **Inbox files:** names are never read as commands. However, a `.cu` file put in the inbox is built and run. **Do not put in files you do not know.** Computations are not sandboxed.
+- **Network:** the parts of GohanKuuda do not send computations anywhere. What a program you run does is up to that program.
+
+## 10. Limits and what is not checked
+
+**Not possible**
+
+- Running NVIDIA GPU machine code, or CUDA programs that are already compiled
+- Using the GPU on Windows or Linux
+- Making other apps or games see an NVIDIA GPU
+- OptiX, cuDNN, TensorRT and other parts not listed here
+- Making a disk as fast as real VRAM
+
+**Results so far (December 2026, the author's development version)**
+
+| Test | Result |
+|---|---|
+| 169 public NVIDIA samples (CPU) | 145 passed, 24 do not pass |
+| 128 of those samples (GPU) | Passed. Samples that might hang the GPU were not run |
+| 604 small tests (GPU) | Passed |
+| 32 GiB of pseudo VRAM (iMac GPU) | 64 blocks of 512 MiB were allocated, the 65th was refused, and part of the data was read back. Writing to all of it was not tested |
+
+The machines were an iMac (21.5-inch, 2015, Intel Iris Pro 6200, macOS 15.8.2 (24H225) on OCLP) and a MacBook (AMD Radeon R9 M370X). Pseudo VRAM was tested on the iMac only.
+
+**Not checked**
+
+- Apple silicon Macs
+- The 169 samples with the exact version in this repository
+- Stopping a job while it computes on the GPU
+- Every use and every value of the functions listed above
+
+Do not use it for business, medical, safety, financial or other purposes where mistakes matter.
+
+## 11. Thanks to the sources
+
+GohanKuuda could be made only because many people published their work. Thank you very much.
+
+| Area | Sources and the people to thank |
+|---|---|
+| CUDA rules | NVIDIA's public documentation and cuda-samples |
+| Using Metal | Apple's metal-cpp and public documentation |
+| Random numbers | Marsaglia (XORWOW), Box and Muller (normal distribution), Salmon et al. (Philox), O'Neill (PCG), Steele et al. (seed mixing), Joe and Kuo (Sobol tables) |
+| FFT | Govindaraju et al., Bluestein |
+| Math functions | Sun Microsystems' fdlibm, FreeBSD, musl, Payne and Hanek, Wichura |
+| Running kernels on a CPU | Stratton et al. (MCUDA), Han et al. (COX, CuPBoP) |
+| Synchronization inside the GPU | ElTantawy and Aamodt, Sorensen et al. |
+| Launching from kernels | El Hajj et al. (KLAP), Olabi et al. |
+| Checking results and errors | Donaldson et al., Zahid et al., Ogita, Rump and Oishi, Ootomo et al., Neal |
+| Example pictures | Julia (Julia sets), Gray and Scott, Pearson (reaction-diffusion), Toomre and Toomre (passing galaxies) |
+| Test environment | The people who make OpenCore Legacy Patcher |
+
+Titles, years and places of the papers are in [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md), license terms in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Being named here does not mean that a person or group endorses GohanKuuda. All mistakes are the author's.
+
+CUDA and NVIDIA are trademarks of NVIDIA Corporation. Metal and Mac are trademarks of Apple Inc.
+
+xledx

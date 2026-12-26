@@ -29,7 +29,7 @@ static NSURL* gRootRef; static NSString* gAppName;
 static NSURL* gAppRef; static NSString* gBundleId;   // gBundleId: this app's bundle identifier, read at launch
 static NSString* const kAgentLabel = @"local.imac.gohankuuda.menu";
 // Shown in the menu so both Macs can see which version runs. Same as Info.plist.
-static NSString* const kVersion = @"v6.12 候補（2026-12-26。決めた量と時間を、動いている計算にもすぐ効かせる）";
+static NSString* const kVersion = @"v6.13 候補（2026-12-26。日本語の表記を修正）";
 using KV = std::map<std::string, std::string>;
 static KV readKV(NSString* path) {
     KV m; std::ifstream f(path.fileSystemRepresentation); std::string line;
@@ -41,7 +41,7 @@ static NSString* sub(NSString* a) { return [gRoot stringByAppendingPathComponent
 static NSString* agentPath() { return [NSHomeDirectory() stringByAppendingFormat:@"/Library/LaunchAgents/%@.plist", kAgentLabel]; }
 
 // v6.6 (iMac, 2026-11-15): every text the menu shows goes through T(). With the
-// language set to English (the "表示の言葉 ／ Language" submenu, kept in the defaults as uiLanguage = "en") T() gives the
+// language set to English (the "表示言語 ／ Language" submenu, kept in the defaults as uiLanguage = "en") T() gives the
 // English below; otherwise it gives the Japanese text unchanged. The service's own files (status.txt, settings.txt, the
 // logs) are not translated: both Macs compare them as they are.
 static NSDictionary<NSString*, NSString*>* englishTable() {
@@ -49,77 +49,77 @@ static NSDictionary<NSString*, NSString*>* englishTable() {
     dispatch_once(&once, ^{ t = @{
         @"v6.8 候補（2026-11-17。開き直しの直し：ログインのときの起動、ゴミ箱、アプリの名前、Metal のキャッシュ）": @"v6.8 candidate (2026-11-17: fixes for opening again: start at login, the Trash, the app's name, the Metal cache)",
         @"不明": @"unknown",
-        @"v6.12 候補（2026-12-26。決めた量と時間を、動いている計算にもすぐ効かせる）": @"v6.12 candidate (2026-12-26: the limits also hold for the computation that is running)",
-        @"擬似VRAM の置き場所": @"Where the memory kept on disk goes",
+        @"v6.13 候補（2026-12-26。日本語の表記を修正）": @"v6.12 candidate (2026-12-26: the limits also hold for the computation that is running)",
+        @"擬似VRAM の保存先": @"Where the memory kept on disk goes",
         @"本体の内蔵ディスク": @"This Mac's internal disk",
-        @"内蔵": @"internal", @"外づけ": @"external",
-        @"%@（%@、安全な最大 %@）": @"%@ (%@, safe maximum %@)",
-        @"擬似VRAM %@ / %@": @"pseudo VRAM %@ / %@", @"擬似VRAM（実験用）：使っている量 / 設定した量": @"Pseudo VRAM (experimental): used / set", @"計算する": @"Compute", @"　ファイルを選んで GPU で動かす…": @"  Choose a file and run it on the GPU…", @"　ファイルを選んで CPU で動かす…": @"  Choose a file and run it on the CPU…",
-        @"　最後の結果を開く": @"  Open the last result", @"VRAM と擬似VRAM（実験用）": @"VRAM and pseudo VRAM (experimental)", @"GohanKuuda（実験用）": @"GohanKuuda (experimental)", @"　おすすめの量にする": @"  Use the suggested amount",
-        @"くわしい様子": @"Details", @"記録とフォルダー": @"Logs and folders", @"設定": @"Settings", @"困ったとき": @"Troubleshooting", @"　置き場所": @"  Place",
-        @"擬似VRAM：下の「置き場所」を選ぶと使えます": @"Pseudo VRAM: choose a Place below to use it", @"擬似VRAM：この置き場所は、安全に使える空きが足りません": @"Pseudo VRAM: this place has too little room to use safely",
-        @"擬似VRAM：使わない（安全な最大 %@）": @"Pseudo VRAM: not used (safe maximum %@)", @"擬似VRAM：%@（安全な最大）": @"Pseudo VRAM: %@ (safe maximum)", @"擬似VRAM：%@（安全な最大 %@）": @"Pseudo VRAM: %@ (safe maximum %@)",
-        @"　合計：GPU の情報を待っています": @"  Total: waiting for the GPU's facts", @"　合計 %@ ＝ 本体 %@ ＋ 擬似VRAM %@": @"  Total %@ = real %@ + pseudo VRAM %@", @"　合計 %@（本体だけ）": @"  Total %@ (real only)",
-        @"　おすすめの量にする（%@）": @"  Use the suggested amount (%@)", @"　全部使う計算は約 %@。設定の時間より長く、途中で止まります": @"  A job using all of it takes about %@, longer than the time set, so it is stopped", @"　全部使う計算は約 %@（めやす）": @"  A job using all of it takes about %@ (rough)",
+        @"内蔵": @"internal", @"外付け": @"external",
+        @"%@（%@、安全な最大量 %@）": @"%@ (%@, safe maximum %@)",
+        @"擬似VRAM %@ / %@": @"pseudo VRAM %@ / %@", @"擬似VRAM（実験用）：使用量 / 設定量": @"Pseudo VRAM (experimental): used / set", @"計算": @"Compute", @"　ファイルを選択して GPU で実行…": @"  Choose a file and run it on the GPU…", @"　ファイルを選択して CPU で実行…": @"  Choose a file and run it on the CPU…",
+        @"　最後の結果を開く": @"  Open the last result", @"VRAM と擬似VRAM（実験用）": @"VRAM and pseudo VRAM (experimental)", @"GohanKuuda（実験用）": @"GohanKuuda (experimental)", @"　推奨量に設定": @"  Use the suggested amount",
+        @"詳細情報": @"Details", @"記録とフォルダー": @"Logs and folders", @"設定": @"Settings", @"トラブル対応": @"Troubleshooting", @"　保存先": @"  Place",
+        @"擬似VRAM：下の「保存先」を選択すると使用できます": @"Pseudo VRAM: choose a Place below to use it", @"擬似VRAM：この保存先は、安全に使用できる空き容量が不足しています": @"Pseudo VRAM: this place has too little room to use safely",
+        @"擬似VRAM：使用しない（安全な最大量 %@）": @"Pseudo VRAM: not used (safe maximum %@)", @"擬似VRAM：%@（安全な最大量）": @"Pseudo VRAM: %@ (safe maximum)", @"擬似VRAM：%@（安全な最大量 %@）": @"Pseudo VRAM: %@ (safe maximum %@)",
+        @"　合計：GPU の情報を取得中です": @"  Total: waiting for the GPU's facts", @"　合計 %@ ＝ 本体 %@ ＋ 擬似VRAM %@": @"  Total %@ = real %@ + pseudo VRAM %@", @"　合計 %@（本体のみ）": @"  Total %@ (real only)",
+        @"　推奨量に設定（%@）": @"  Use the suggested amount (%@)", @"　全量を使用する計算は約 %@。設定時間を超えるため、途中で停止します": @"  A job using all of it takes about %@, longer than the time set, so it is stopped", @"　全量を使用する計算は約 %@（目安）": @"  A job using all of it takes about %@ (rough)",
         @"%.0f 秒": @"%.0f s", @"%.0f 分": @"%.0f min",
-        @"%@（つながっていません）": @"%@ (not connected)",
-        @"%@（余裕が足りません）": @"%@ (not enough room)",
-        @"仕事が動いているあいだは、置き場所を変えられません": @"The place cannot be changed while a job runs",
-        @"仕事が終わってから、もう一度選んでください。": @"Choose again after the job ends.",
-        @"置き場所を変えられませんでした": @"The place could not be changed",
-        @"前の置き場所のままです。（%@）": @"The earlier place is kept. (%@)",
+        @"%@（未接続）": @"%@ (not connected)",
+        @"%@（空き容量不足）": @"%@ (not enough room)",
+        @"計算の実行中は、保存先を変更できません": @"The place cannot be changed while a job runs",
+        @"計算が終了してから、もう一度選択してください。": @"Choose again after the job ends.",
+        @"保存先を変更できませんでした": @"The place could not be changed",
+        @"以前の保存先を維持しています。（%@）": @"The earlier place is kept. (%@)",
         @"GohanKuuda（実験用 CUDA 方式。NVIDIA の CUDA ではありません）": @"GohanKuuda (experimental CUDA-style mode; not NVIDIA CUDA)",
-        @"版：%@": @"Version: %@",
-        @"プログラムの様子（Monitor と同じ表示）": @"Program status (same view as Monitor)",
-        @"メモリーの場所と割り当て": @"Memory: places and allocation",
-        @"おまかせ": @"Automatic",
+        @"バージョン：%@": @"Version: %@",
+        @"プログラムの状態（Monitor と同じ表示）": @"Program status (same view as Monitor)",
+        @"メモリーの配置と割り当て": @"Memory: places and allocation",
+        @"自動": @"Automatic",
         @"ディスクに置く量": @"Amount to keep on disk",
-        @"ファイルを選んで GPU で動かす…": @"Choose a file and run it on the GPU…",
-        @"ファイルを選んで CPU で動かす…": @"Choose a file and run it on the CPU…",
+        @"ファイルを選択して GPU で実行…": @"Choose a file and run it on the GPU…",
+        @"ファイルを選択して CPU で実行…": @"Choose a file and run it on the CPU…",
         @"自動（使えるものを順に）": @"Automatic (the first one that works)",
-        @"受付のフォルダーに入れたファイルを動かす所": @"Where files put in the inbox folder run", @"　GPU（ふつうはこちら）": @"  GPU (the usual choice)", @"　CPU（遅い。確かめるとき用）": @"  CPU (slow; for checking)",
-        @"上級者向け（ふつうは変えません）": @"Advanced (usually left alone)", @"計算に使ってよい本体メモリー": @"Main memory a job may use",
+        @"受付フォルダーのファイルを実行する装置": @"Where files put in the inbox folder run", @"　GPU（標準）": @"  GPU (the usual choice)", @"　CPU（低速。確認用）": @"  CPU (slow; for checking)",
+        @"上級者向け（通常は変更不要）": @"Advanced (usually left alone)", @"計算に使用できる本体メモリー": @"Main memory a job may use",
         @"　GPU": @"  GPU",
         @"　CPU": @"  CPU",
-        @"計算を途中で止めるまでの時間": @"Stop a job after", @"60 秒（ふつう）": @"60 seconds (usual)", @"5 分（長い計算）": @"5 minutes (long jobs)", @"10 分（とても長い計算）": @"10 minutes (very long jobs)",
+        @"計算時間の上限": @"Stop a job after", @"60 秒（標準）": @"60 seconds (usual)", @"5 分（長い計算）": @"5 minutes (long jobs)", @"10 分（非常に長い計算）": @"10 minutes (very long jobs)",
         @"60 秒": @"60 seconds",
         @"5 分": @"5 minutes",
         @"10 分": @"10 minutes",
-        @"受付のフォルダーを開く": @"Open the inbox folder",
-        @"結果のフォルダーを開く": @"Open the outbox folder",
-        @"最後の結果のフォルダーを開く": @"Open the folder of the last result",
-        @"最後の実行の記録を見る": @"Show the log of the last run",
-        @"常駐の記録を見る": @"Show the service log",
+        @"受付フォルダーを開く": @"Open the inbox folder",
+        @"結果フォルダーを開く": @"Open the outbox folder",
+        @"最後の結果フォルダーを開く": @"Open the folder of the last result",
+        @"最後の実行記録を表示": @"Show the log of the last run",
+        @"常駐プログラムの記録を表示": @"Show the service log",
         @"一時停止": @"Pause",
-        @"ログインのときに起動する": @"Start at login",
+        @"ログイン時に起動": @"Start at login",
         @"GohanKuuda を終了": @"Quit GohanKuuda",
-        @"一時停止中です（受付に入れたものは、再開すると動きます）": @"Paused (jobs in the inbox run when you resume)",
+        @"一時停止中です（受付フォルダーのファイルは、再開後に実行します）": @"Paused (jobs in the inbox run when you resume)",
         @"停止中": @"Paused",
-        @"前の常駐が残っていて、新しい常駐を始められません。前の常駐（gohankuuda_resident）が終わると、自動で始め直します": @"An earlier service is still running, so a new one cannot start. It starts again by itself when the earlier service (gohankuuda_resident) ends",
+        @"以前の常駐プログラムが残っているため、新しく起動できません。以前のもの（gohankuuda_resident）が終了すると、自動で起動し直します": @"An earlier service is still running, so a new one cannot start. It starts again by itself when the earlier service (gohankuuda_resident) ends",
         @"常駐が重複": @"Service twice",
-        @"常駐の仕組みが止まっています": @"The service has stopped",
+        @"常駐プログラムが停止しています": @"The service has stopped",
         @"常駐が停止": @"Service stopped",
         @"組み立て中：%@": @"Building: %@",
-        @"組立中": @"Building",
+        @"組み立て中": @"Building",
         @"実行中：%@": @"Running: %@",
-        @"負荷が下がるのを待っています：%@": @"Waiting for the load to go down: %@",
+        @"負荷が下がるまで待機中：%@": @"Waiting for the load to go down: %@",
         @"待機": @"Waiting",
-        @"待ち受け中です。受付に .cu を入れると動きます": @"Waiting for jobs. Put a .cu file in the inbox to run it",
-        @"状態が読めません": @"Cannot read the status",
-        @"（時間と量は、変えて 2 秒ほどでこの計算にも効きます。使っている量より小さくすると止まります）": @" (a changed time or amount counts for this job after about 2 seconds; below what it uses, the job stops)",
-        @"　いまの計算を止める": @"  Stop this computation", @"　計算を止めています…": @"  Stopping the computation…", @"時間の上限で止めました": @"stopped at the time limit",
-        @"メモリーの割り当てを超えたので止めました": @"stopped: over the memory amount", @"擬似VRAM の量を超えたので止めました": @"stopped: over the pseudo VRAM amount", @"メニューから止めました": @"stopped from the menu",
-        @"GPUとCPUで比べるプログラムが動作中": @"A program comparing GPU and CPU is running",
+        @"待機中です。受付フォルダーに .cu を入れると実行します": @"Waiting for jobs. Put a .cu file in the inbox to run it",
+        @"状態を読み込めません": @"Cannot read the status",
+        @"（時間と量の変更は、約 2 秒後にこの計算にも適用されます。使用量より小さくすると停止します）": @" (a changed time or amount counts for this job after about 2 seconds; below what it uses, the job stops)",
+        @"　実行中の計算を停止": @"  Stop this computation", @"　計算を停止しています…": @"  Stopping the computation…", @"時間の上限に達したため停止しました": @"stopped at the time limit",
+        @"メモリーの割り当て量を超えたため停止しました": @"stopped: over the memory amount", @"擬似VRAM の量を超えたため停止しました": @"stopped: over the pseudo VRAM amount", @"メニューから停止しました": @"stopped from the menu",
+        @"GPUとCPUを比較するプログラムが動作中": @"A program comparing GPU and CPU is running",
         @"GPU方式のプログラムが動作中": @"A GPU program is running",
         @"GPUとCPUで比較中": @"Comparing GPU and CPU",
         @"GPU計算中": @"GPU computing",
         @"CPU方式のプログラムが動作中": @"A CPU program is running",
         @"CPU計算中": @"CPU computing",
         @"待機中": @"Idle",
-        @"異常終了：ディスクに置いたメモリーの読み書きに失敗しました。結果は使わないでください": @"Abnormal end: reading or writing the memory kept on disk failed. Do not use the result",
-        @"異常終了：プログラムが途中で消えました。結果は使わないでください": @"Abnormal end: the program vanished midway. Do not use the result",
+        @"異常終了：ディスク上のメモリーの読み書きに失敗しました。結果は使用しないでください": @"Abnormal end: reading or writing the memory kept on disk failed. Do not use the result",
+        @"異常終了：プログラムが途中で消失しました。結果は使用しないでください": @"Abnormal end: the program vanished midway. Do not use the result",
         @"異常終了": @"Abnormal end",
-        @"途中で止められました。結果は最後まで計算されていません": @"Stopped midway. The result was not computed to the end",
+        @"途中で停止しました。計算は完了していません": @"Stopped midway. The result was not computed to the end",
         @"処理: なし": @"Task: none",
         @"処理: %@": @"Task: %@",
         @"実験用 CUDA 方式（NVIDIA の CUDA ではありません）": @"experimental CUDA-style mode (not NVIDIA CUDA)",
@@ -127,41 +127,41 @@ static NSDictionary<NSString*, NSString*>* englishTable() {
         @"判断: %@": @"Decision: %@",
         @"システムのGPU使用率（GPUごとの最大値・他のアプリを含む）: %d%%": @"System GPU utilization (highest of the GPUs, other apps included): %d%%",
         @"システムのGPU使用率: 取得できません": @"System GPU utilization: not available",
-        @"本体のメモリー：全体 %@、いま使える %@（システムの予備 %@）": @"Main memory: total %@, usable now %@ (system reserve %@)",
-        @"GPU（%@）：使うよう勧める量 %@、1 つのバッファーの最大 %@%@": @"GPU (%@): recommended working set %@, largest single buffer %@%@",
+        @"本体のメモリー：全体 %@、現在使用可能 %@（システムの予備 %@）": @"Main memory: total %@, usable now %@ (system reserve %@)",
+        @"GPU（%@）：推奨使用量 %@、1 つのバッファーの最大値 %@%@": @"GPU (%@): recommended working set %@, largest single buffer %@%@",
         @"、本体のメモリーと共有": @", shared with main memory",
-        @"ディスク（ディスクに置く機能）：選ばれていません": @"Disk (memory kept on disk): none chosen",
-        @"ディスク（ディスクに置く機能）：%@、空き %@": @"Disk (memory kept on disk): %@, free %@",
-        @"上限：%@（本体で使える %@、ディスクの余裕 %@ の小さい方）、GPU の分 %@": @"Limit: %@ (the smaller of usable main memory %@ and disk room %@), GPU part %@",
-        @"次の仕事に割り当てる量：%@、GPU の分 %@": @"Amount for the next job: %@, GPU part %@",
-        @"いまの仕事：使っている量の最大 %@ ／ 割り当て %@": @"Current job: peak use %@ / allocated %@",
-        @"いまの仕事：なし": @"Current job: none",
+        @"ディスク（擬似VRAM）：未選択": @"Disk (memory kept on disk): none chosen",
+        @"ディスク（擬似VRAM）：%@、空き %@": @"Disk (memory kept on disk): %@, free %@",
+        @"上限：%@（本体の使用可能量 %@ とディスクの余裕 %@ の小さい方）、GPU 用 %@": @"Limit: %@ (the smaller of usable main memory %@ and disk room %@), GPU part %@",
+        @"次の計算への割り当て量：%@、GPU 用 %@": @"Amount for the next job: %@, GPU part %@",
+        @"実行中の計算：最大使用量 %@ ／ 割り当て量 %@": @"Current job: peak use %@ / allocated %@",
+        @"実行中の計算：なし": @"Current job: none",
         @"成功": @"success",
-        @"組み立ての失敗": @"build failed",
+        @"組み立て失敗": @"build failed",
         @"記録なし": @"no record",
         @"失敗：": @"failed: ",
         @"最後の結果：%@（%@、%@）": @"Last result: %@ (%@, %@)",
-        @"最後の結果：まだありません": @"Last result: none yet",
+        @"最後の結果：なし": @"Last result: none yet",
         @"再開": @"Resume",
         @"（準備中）": @"(starting)",
-        @"%@ で動かす .cu のファイル、または .cu の入ったフォルダーを選んでください": @"Choose a .cu file, or a folder with .cu files, to run on the %@",
-        @"（同じ名前が受付にあります）": @" (the inbox already has this name)",
+        @"%@ で実行する .cu ファイル、または .cu を含むフォルダーを選択してください": @"Choose a .cu file, or a folder with .cu files, to run on the %@",
+        @"（同じ名前が受付フォルダーにあります）": @" (the inbox already has this name)",
         @"%@（%@）": @"%@ (%@)",
-        @"受付に入れられなかったものがあります": @"Some items could not be put in the inbox",
-        @"\n\n.cu のファイルか、.cu の入ったフォルダーを選んでください。": @"\n\nChoose a .cu file or a folder with .cu files.",
-        @"おまかせ（いまは %@ まで）": @"Automatic (now up to %@)",
-        @"%@ まで（いま使える最大は %@）": @"Up to %@ (the most possible now is %@)",
-        @"%@ は多すぎるので、使える最大まで": @"%@ is too much, so up to the most possible",
+        @"受付フォルダーに追加できなかったものがあります": @"Some items could not be put in the inbox",
+        @"\n\n.cu ファイル、または .cu を含むフォルダーを選択してください。": @"\n\nChoose a .cu file or a folder with .cu files.",
+        @"自動（現在は %@ まで）": @"Automatic (now up to %@)",
+        @"%@ まで（現在の使用可能量は %@）": @"Up to %@ (the most possible now is %@)",
+        @"%@ は上限を超えるため、使用可能な最大量まで": @"%@ is too much, so up to the most possible",
         @"ディスクに置く量：ディスクが選ばれていません": @"Amount on disk: no disk chosen",
         @"ディスクに置く量：%@ の余裕が足りません": @"Amount on disk: not enough room on %@",
         @"ディスクに置く量：使わない（%@ の余裕 %@）": @"Amount on disk: not used (room on %@: %@)",
         @"ディスクに置く量：余裕まで（%@ の余裕 %@）": @"Amount on disk: up to the room (room on %@: %@)",
         @"ディスクに置く量：%@（%@ の余裕 %@）": @"Amount on disk: %@ (room on %@: %@)",
-        @"ログインのときに GohanKuuda を起動しますか？": @"Start GohanKuuda at login?",
-        @"次のファイルを作ります。外すときは、もう一度この項目を押してください。\n%@": @"This file is made. To undo it, choose this item again.\n%@",
-        @"起動する": @"Start",
-        @"やめる": @"Cancel",
-        @"設定のファイルを作れませんでした": @"Could not make the settings file",
+        @"ログイン時に GohanKuuda を起動しますか？": @"Start GohanKuuda at login?",
+        @"次のファイルを作成します。解除する場合は、もう一度この項目を選択してください。\n%@": @"This file is made. To undo it, choose this item again.\n%@",
+        @"起動": @"Start",
+        @"キャンセル": @"Cancel",
+        @"設定ファイルを作成できませんでした": @"Could not make the settings file",
         @"%@ が見つかりません": @"%@ was not found",
         @"GohanKuuda の窓：%@": @"GohanKuuda window: %@",
         @"GohanKuuda の窓：ページが止まりました（もう一度開いてください）": @"GohanKuuda window: the page stopped (open it again)",
@@ -174,36 +174,36 @@ static NSDictionary<NSString*, NSString*>* englishTable() {
         @"写す": @"Copy",
         @"閉じる": @"Close",
         @"住所が正しくありません": @"The address is not right",
-        @"表示の言葉 ／ Language": @"Language",
-        @"ファイルを確かめる…": @"Check the files…",
-        @"状態と設定を作り直す…": @"Make the status and settings anew…",
-        @"ファイルの確かめ：問題はありません": @"File check: no problem found",
-        @"ファイルの確かめ：問題が見つかりました": @"File check: problems found",
-        @"合っている：%@": @"Right: %@",
-        @"無い：%@": @"Missing: %@",
-        @"値がちがう（壊れたか、入れ替わった）：%@": @"Differs (broken or replaced): %@",
-        @"組み立ての記録（BUILD_RECORD.txt）が読めません": @"The build record (BUILD_RECORD.txt) cannot be read",
+        @"表示言語 ／ Language": @"Language",
+        @"ファイルを検査…": @"Check the files…",
+        @"状態と設定を再作成…": @"Make the status and settings anew…",
+        @"ファイルの検査：問題はありません": @"File check: no problem found",
+        @"ファイルの検査：問題が見つかりました": @"File check: problems found",
+        @"一致：%@": @"Right: %@",
+        @"見つからない：%@": @"Missing: %@",
+        @"不一致（破損、または置き換え）：%@": @"Differs (broken or replaced): %@",
+        @"組み立ての記録（BUILD_RECORD.txt）を読み込めません": @"The build record (BUILD_RECORD.txt) cannot be read",
         @"フォルダー：%@": @"Folder: %@",
-        @"状態のファイルは %ld 秒前のものです（常駐が書いていません）": @"The status file is %ld seconds old (the service is not writing it)",
-        @"状態のファイルは新しいです": @"The status file is fresh",
-        @"状態のファイルがありません": @"There is no status file",
-        @"状態と設定を作り直しますか？": @"Make the status and settings anew?",
-        @"することは次のとおりです。\n・常駐を止めて、始め直します（動いている仕事は止まります）。\n・状態と設定のファイルは、消さずに、名前に日時を付けて残します。\n・受付と結果のフォルダーが無ければ作ります（中身は消しません）。\n・メモリー、ディスク、動かし先、時間の上限の設定を、はじめの値に戻します。": @"This will be done:\n- The service is stopped and started again (a running job is stopped).\n- The status and settings files are not removed: they are kept under a name with the date and time.\n- The inbox and outbox folders are made if they are missing (what they hold is not removed).\n- The settings for memory, disk, where jobs run and the time limit go back to their first values.",
-        @"作り直す": @"Make anew",
-        @"作り直しました": @"Made anew",
+        @"状態ファイルは %ld 秒前のものです（常駐プログラムが更新していません）": @"The status file is %ld seconds old (the service is not writing it)",
+        @"状態ファイルは最新です": @"The status file is fresh",
+        @"状態ファイルがありません": @"There is no status file",
+        @"状態と設定を再作成しますか？": @"Make the status and settings anew?",
+        @"次の処理を行います。\n・常駐プログラムを停止し、起動し直します（実行中の計算は停止します）。\n・状態ファイルと設定ファイルは削除せず、名前に日時を付けて残します。\n・受付フォルダーと結果フォルダーがない場合は作成します（内容は削除しません）。\n・メモリー、ディスク、使用する装置、時間の上限の設定を、初期値に戻します。": @"This will be done:\n- The service is stopped and started again (a running job is stopped).\n- The status and settings files are not removed: they are kept under a name with the date and time.\n- The inbox and outbox folders are made if they are missing (what they hold is not removed).\n- The settings for memory, disk, where jobs run and the time limit go back to their first values.",
+        @"再作成": @"Make anew",
+        @"再作成しました": @"Made anew",
         @"残したファイル：%@": @"Files kept: %@",
         @"（なし）": @"(none)",
-        @"GohanKuuda のフォルダーが移されました": @"The GohanKuuda folder was moved",
-        @"前の場所：%@\n新しい場所：%@\n\n動いている GohanKuuda は、前の場所を見たままです。そのため、メニューに「?」が出て、メモリーなどの表示が「不明」になります。\n新しい場所で開き直すと、元どおりに動きます。動いている仕事があれば、止まります。": @"Old place: %@\nNew place: %@\n\nThe running GohanKuuda still looks at the old place. That is why the menu shows \"?\" and memory and other values read \"unknown\".\nOpening it again in the new place makes it work as before. A job that is running will be stopped.",
+        @"GohanKuuda のフォルダーが移動しました": @"The GohanKuuda folder was moved",
+        @"以前の場所：%@\n新しい場所：%@\n\n実行中の GohanKuuda は、以前の場所を参照しています。そのため、メニューに「?」を表示し、メモリーなどの表示が「不明」になります。\n新しい場所で開き直すと、正常に動作します。実行中の計算は停止します。": @"Old place: %@\nNew place: %@\n\nThe running GohanKuuda still looks at the old place. That is why the menu shows \"?\" and memory and other values read \"unknown\".\nOpening it again in the new place makes it work as before. A job that is running will be stopped.",
         @"新しい場所で開き直す": @"Open again in the new place",
-        @"あとで": @"Later",
+        @"後で": @"Later",
         @"GohanKuuda のフォルダーが見つかりません": @"The GohanKuuda folder cannot be found",
-        @"前の場所：%@\n\nフォルダーが移されたか、名前が変わったか、消されたようです。移した先が分かるときは、GohanKuuda のアプリがあるフォルダーを選んでください。": @"Old place: %@\n\nThe folder seems to have been moved, renamed or removed. If you know where it went, choose the folder that holds the GohanKuuda app.",
-        @"フォルダーを選ぶ…": @"Choose the folder…",
-        @"GohanKuuda のアプリがあるフォルダーを選んでください": @"Choose the folder that holds the GohanKuuda app",
+        @"以前の場所：%@\n\nフォルダーが移動、名前の変更、または削除されたようです。移動先が分かる場合は、GohanKuuda のアプリがあるフォルダーを選択してください。": @"Old place: %@\n\nThe folder seems to have been moved, renamed or removed. If you know where it went, choose the folder that holds the GohanKuuda app.",
+        @"フォルダーを選択…": @"Choose the folder…",
+        @"GohanKuuda のアプリがあるフォルダーを選択してください": @"Choose the folder that holds the GohanKuuda app",
         @"そのフォルダーに GohanKuuda のアプリがありません": @"That folder does not hold the GohanKuuda app",
-        @"フォルダーが移されました。ここを選ぶと、新しい場所で開き直せます…": @"The folder was moved. Choose this to open again in the new place…",
-        @"フォルダーが移されたため、状態が読めません": @"The folder was moved, so the status cannot be read",
+        @"フォルダーが移動しました。ここを選択すると、新しい場所で開き直せます…": @"The folder was moved. Choose this to open again in the new place…",
+        @"フォルダーが移動したため、状態を読み込めません": @"The folder was moved, so the status cannot be read",
         @"移動": @"Moved",
     }; });
     return t;
@@ -252,15 +252,15 @@ static NSString* checkReport(BOOL* good) {
         NSArray<NSString*>* w = [line componentsSeparatedByString:@" "];
         if (w.count != 3 || ![w[0] isEqualToString:@"binary"] || [w[1] hasPrefix:@"/"] || [w[1] containsString:@".."] || n >= 64) continue;
         n++; NSString* h = sha256File(sub(w[1]));
-        if (!h) [bad addObject:[NSString stringWithFormat:T(@"無い：%@"), w[1]]];
-        else if (![h isEqualToString:w[2]]) [bad addObject:[NSString stringWithFormat:T(@"値がちがう（壊れたか、入れ替わった）：%@"), w[1]]];
-        else [ok addObject:[NSString stringWithFormat:T(@"合っている：%@"), w[1]]];
+        if (!h) [bad addObject:[NSString stringWithFormat:T(@"見つからない：%@"), w[1]]];
+        else if (![h isEqualToString:w[2]]) [bad addObject:[NSString stringWithFormat:T(@"不一致（破損、または置き換え）：%@"), w[1]]];
+        else [ok addObject:[NSString stringWithFormat:T(@"一致：%@"), w[1]]];
     }
-    if (!n) [bad addObject:T(@"組み立ての記録（BUILD_RECORD.txt）が読めません")];
-    for (NSString* rel in @[@"inbox", @"outbox"]) if (![fm fileExistsAtPath:sub(rel)]) [bad addObject:[NSString stringWithFormat:T(@"無い：%@"), rel]];
+    if (!n) [bad addObject:T(@"組み立ての記録（BUILD_RECORD.txt）を読み込めません")];
+    for (NSString* rel in @[@"inbox", @"outbox"]) if (![fm fileExistsAtPath:sub(rel)]) [bad addObject:[NSString stringWithFormat:T(@"見つからない：%@"), rel]];
     KV s = readKV(sub(@"status.txt")); NSString* st;
-    if (s["time"].empty()) st = T(@"状態のファイルがありません");
-    else { long age = long(time(nullptr)) - atol(s["time"].c_str()); st = age < 10 ? T(@"状態のファイルは新しいです") : [NSString stringWithFormat:T(@"状態のファイルは %ld 秒前のものです（常駐が書いていません）"), age]; }
+    if (s["time"].empty()) st = T(@"状態ファイルがありません");
+    else { long age = long(time(nullptr)) - atol(s["time"].c_str()); st = age < 10 ? T(@"状態ファイルは最新です") : [NSString stringWithFormat:T(@"状態ファイルは %ld 秒前のものです（常駐プログラムが更新していません）"), age]; }
     if (good) *good = bad.count == 0;
     NSMutableArray<NSString*>* all = [NSMutableArray arrayWithObject:[NSString stringWithFormat:T(@"フォルダー：%@"), gRoot]];
     [all addObjectsFromArray:bad]; [all addObject:st]; [all addObjectsFromArray:ok];
@@ -268,12 +268,12 @@ static NSString* checkReport(BOOL* good) {
 }
 // The popup's texts: title, explanation, first button, second button. now is nil when the new place is not known.
 static NSArray<NSString*>* movedTexts(NSString* now) {
-    if (now) return @[T(@"GohanKuuda のフォルダーが移されました"),
-        [NSString stringWithFormat:T(@"前の場所：%@\n新しい場所：%@\n\n動いている GohanKuuda は、前の場所を見たままです。そのため、メニューに「?」が出て、メモリーなどの表示が「不明」になります。\n新しい場所で開き直すと、元どおりに動きます。動いている仕事があれば、止まります。"), gRoot, now],
-        T(@"新しい場所で開き直す"), T(@"あとで")];
+    if (now) return @[T(@"GohanKuuda のフォルダーが移動しました"),
+        [NSString stringWithFormat:T(@"以前の場所：%@\n新しい場所：%@\n\n実行中の GohanKuuda は、以前の場所を参照しています。そのため、メニューに「?」を表示し、メモリーなどの表示が「不明」になります。\n新しい場所で開き直すと、正常に動作します。実行中の計算は停止します。"), gRoot, now],
+        T(@"新しい場所で開き直す"), T(@"後で")];
     return @[T(@"GohanKuuda のフォルダーが見つかりません"),
-        [NSString stringWithFormat:T(@"前の場所：%@\n\nフォルダーが移されたか、名前が変わったか、消されたようです。移した先が分かるときは、GohanKuuda のアプリがあるフォルダーを選んでください。"), gRoot],
-        T(@"フォルダーを選ぶ…"), T(@"あとで")];
+        [NSString stringWithFormat:T(@"以前の場所：%@\n\nフォルダーが移動、名前の変更、または削除されたようです。移動先が分かる場合は、GohanKuuda のアプリがあるフォルダーを選択してください。"), gRoot],
+        T(@"フォルダーを選択…"), T(@"後で")];
 }
 
 // v6.8 (MacBook's audit A): the login item (LaunchAgents plist, made by toggleLogin) names the app by its path. When the app
@@ -435,13 +435,13 @@ static BOOL isDark(NSAppearance* a) {
 - (void)buildMenu {
     NSMenu* top = [NSMenu new]; top.delegate = self; top.autoenablesItems = NO; NSMenu* m = top;
     [self head:m title:T(@"GohanKuuda（実験用）")];
-    self.movedItem = [self add:m title:T(@"フォルダーが移されました。ここを選ぶと、新しい場所で開き直せます…") action:@selector(askMoved)]; self.movedItem.hidden = !rootGone();   // v6.7
+    self.movedItem = [self add:m title:T(@"フォルダーが移動しました。ここを選択すると、新しい場所で開き直せます…") action:@selector(askMoved)]; self.movedItem.hidden = !rootGone();   // v6.7
     self.serviceLine = [self info:m]; self.lastLine = [self info:m];
     [m addItem:[NSMenuItem separatorItem]];
-    [self head:m title:T(@"計算する")];
-    [self add:m title:T(@"　ファイルを選んで GPU で動かす…") action:@selector(chooseGpu)];
-    [self add:m title:T(@"　ファイルを選んで CPU で動かす…") action:@selector(chooseCpu)];
-    self.stopItem = [self add:m title:T(@"　いまの計算を止める") action:@selector(stopJob)];
+    [self head:m title:T(@"計算")];
+    [self add:m title:T(@"　ファイルを選択して GPU で実行…") action:@selector(chooseGpu)];
+    [self add:m title:T(@"　ファイルを選択して CPU で実行…") action:@selector(chooseCpu)];
+    self.stopItem = [self add:m title:T(@"　実行中の計算を停止") action:@selector(stopJob)];
     [self add:m title:T(@"　最後の結果を開く") action:@selector(openLast)];
     [m addItem:[NSMenuItem separatorItem]];
     [self head:m title:T(@"VRAM と擬似VRAM（実験用）")];
@@ -454,68 +454,68 @@ static BOOL isDark(NSAppearance* a) {
     self.diskSlider.frame = NSMakeRect(12, 4, 320, 24); self.diskSlider.continuous = YES; self.diskSlider.allowsTickMarkValuesOnly = YES;
     [dv addSubview:self.diskSliderLabel]; [dv addSubview:self.diskSlider];
     dsl.view = dv; [m addItem:dsl];
-    NSMenuItem* place = [m addItemWithTitle:T(@"　置き場所") action:nil keyEquivalent:@""];
+    NSMenuItem* place = [m addItemWithTitle:T(@"　保存先") action:nil keyEquivalent:@""];
     self.placeMenu = [NSMenu new]; self.placeMenu.autoenablesItems = NO; self.placeMenu.delegate = self; place.submenu = self.placeMenu;
-    self.suggestItem = [self add:m title:T(@"　おすすめの量にする") action:@selector(useSuggested)];
+    self.suggestItem = [self add:m title:T(@"　推奨量に設定") action:@selector(useSuggested)];
     self.vramHint = [self info:m];
     [m addItem:[NSMenuItem separatorItem]];
-    m = [self group:top title:T(@"くわしい様子")];
-    NSMenuItem* h1 = [self info:m]; h1.title = T(@"プログラムの様子（Monitor と同じ表示）");
+    m = [self group:top title:T(@"詳細情報")];
+    NSMenuItem* h1 = [self info:m]; h1.title = T(@"プログラムの状態（Monitor と同じ表示）");
     self.progState = [self info:m]; self.taskLine = [self info:m]; self.reasonLine = [self info:m]; self.gpuLine = [self info:m];
     self.diskLine = [self info:m]; self.diskBar = [self gauge:m];
     self.memoryLine = [self info:m]; self.memoryBar = [self gauge:m];
     self.resourceDetails = [self info:m]; self.memoryDetails = [self info:m]; self.memoryOther = [self info:m];
     self.gpuMemoryLine = [self info:m]; self.diskReason = [self info:m];
     [m addItem:[NSMenuItem separatorItem]];
-    NSMenuItem* h3 = [self info:m]; h3.title = T(@"メモリーの場所と割り当て");
+    NSMenuItem* h3 = [self info:m]; h3.title = T(@"メモリーの配置と割り当て");
     self.memPlaceRam = [self info:m]; self.ramBar = [self gauge:m];
     self.memPlaceGpu = [self info:m]; self.memPlaceDisk = [self info:m];
     self.memMaxLine = [self info:m];
     self.memBudgetLine = [self info:m]; self.budgetBar = [self gauge:m];
     self.memJobLine = [self info:m]; self.jobBar = [self gauge:m];
     m = [self group:top title:T(@"記録とフォルダー")];
-    [self add:m title:T(@"受付のフォルダーを開く") action:@selector(openInbox)];
-    [self add:m title:T(@"結果のフォルダーを開く") action:@selector(openOutbox)];
-    [self add:m title:T(@"最後の実行の記録を見る") action:@selector(openLastRunLog)];
-    [self add:m title:T(@"常駐の記録を見る") action:@selector(openServiceLog)];
+    [self add:m title:T(@"受付フォルダーを開く") action:@selector(openInbox)];
+    [self add:m title:T(@"結果フォルダーを開く") action:@selector(openOutbox)];
+    [self add:m title:T(@"最後の実行記録を表示") action:@selector(openLastRunLog)];
+    [self add:m title:T(@"常駐プログラムの記録を表示") action:@selector(openServiceLog)];
     // v6.11: three everyday settings; what nearly nobody has to
     // change (where dropped files run, how much main memory a job may use) is one level down, and every text says what it does.
     m = [self group:top title:T(@"設定")];
-    self.loginItem = [self add:m title:T(@"ログインのときに起動する") action:@selector(toggleLogin)];
-    NSMenuItem* lim = [m addItemWithTitle:T(@"計算を途中で止めるまでの時間") action:nil keyEquivalent:@""];
+    self.loginItem = [self add:m title:T(@"ログイン時に起動") action:@selector(toggleLogin)];
+    NSMenuItem* lim = [m addItemWithTitle:T(@"計算時間の上限") action:nil keyEquivalent:@""];
     NSMenu* lm = [NSMenu new]; lm.autoenablesItems = NO; NSMutableArray* li = [NSMutableArray new];
-    for (NSArray* p in @[@[T(@"60 秒（ふつう）"), @60], @[T(@"5 分（長い計算）"), @300], @[T(@"10 分（とても長い計算）"), @600]]) {
+    for (NSArray* p in @[@[T(@"60 秒（標準）"), @60], @[T(@"5 分（長い計算）"), @300], @[T(@"10 分（非常に長い計算）"), @600]]) {
         NSMenuItem* i = [lm addItemWithTitle:p[0] action:@selector(setLimit:) keyEquivalent:@""]; i.target = self; i.tag = [p[1] integerValue]; [li addObject:i];
     }
     self.limitItems = li; lim.submenu = lm;
     // v6.6: the language of every text of the menu (the two names are shown in their own language, so either can be found)
-    NSMenuItem* langItem = [m addItemWithTitle:T(@"表示の言葉 ／ Language") action:nil keyEquivalent:@""];
+    NSMenuItem* langItem = [m addItemWithTitle:T(@"表示言語 ／ Language") action:nil keyEquivalent:@""];
     NSMenu* lgm = [NSMenu new]; lgm.autoenablesItems = NO;
     for (NSArray* p in @[@[@"日本語", @"ja"], @[@"English", @"en"]]) {
         NSMenuItem* i = [lgm addItemWithTitle:p[0] action:@selector(setLanguage:) keyEquivalent:@""]; i.target = self; i.representedObject = p[1];
         i.state = [p[1] isEqualToString:@"en"] == english() ? NSControlStateValueOn : NSControlStateValueOff;
     }
     langItem.submenu = lgm;
-    m = [self group:m title:T(@"上級者向け（ふつうは変えません）")];
-    NSMenuItem* h2 = [self info:m]; h2.title = T(@"受付のフォルダーに入れたファイルを動かす所");
-    self.gpuItem = [self add:m title:T(@"　GPU（ふつうはこちら）") action:@selector(setGpu)];
-    self.cpuItem = [self add:m title:T(@"　CPU（遅い。確かめるとき用）") action:@selector(setCpu)];
+    m = [self group:m title:T(@"上級者向け（通常は変更不要）")];
+    NSMenuItem* h2 = [self info:m]; h2.title = T(@"受付フォルダーのファイルを実行する装置");
+    self.gpuItem = [self add:m title:T(@"　GPU（標準）") action:@selector(setGpu)];
+    self.cpuItem = [self add:m title:T(@"　CPU（低速。確認用）") action:@selector(setCpu)];
     [m addItem:[NSMenuItem separatorItem]];
-    NSMenuItem* h5 = [self info:m]; h5.title = T(@"計算に使ってよい本体メモリー");
+    NSMenuItem* h5 = [self info:m]; h5.title = T(@"計算に使用できる本体メモリー");
     // The slider.
     NSMenuItem* sl = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
     NSView* sv = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 344, 52)];
-    self.memSliderLabel = [NSTextField labelWithString:T(@"おまかせ")];
+    self.memSliderLabel = [NSTextField labelWithString:T(@"自動")];
     self.memSliderLabel.frame = NSMakeRect(14, 30, 320, 18); self.memSliderLabel.font = [NSFont menuFontOfSize:0];
     self.memSlider = [NSSlider sliderWithValue:0 minValue:0 maxValue:1 target:self action:@selector(memSliderMoved:)];
     self.memSlider.frame = NSMakeRect(12, 4, 320, 24); self.memSlider.continuous = YES; self.memSlider.allowsTickMarkValuesOnly = YES;
     [sv addSubview:self.memSliderLabel]; [sv addSubview:self.memSlider];
     sl.view = sv; [m addItem:sl];
-    m = [self group:top title:T(@"困ったとき")];
-    [self add:m title:T(@"ファイルを確かめる…") action:@selector(checkFiles)];   // v6.7
-    [self add:m title:T(@"状態と設定を作り直す…") action:@selector(remakeState)];   // v6.7
+    m = [self group:top title:T(@"トラブル対応")];
+    [self add:m title:T(@"ファイルを検査…") action:@selector(checkFiles)];   // v6.7
+    [self add:m title:T(@"状態と設定を再作成…") action:@selector(remakeState)];   // v6.7
     [m addItem:[NSMenuItem separatorItem]];
-    NSMenuItem* hv = [self info:m]; hv.title = [NSString stringWithFormat:T(@"版：%@"), T(kVersion)];
+    NSMenuItem* hv = [self info:m]; hv.title = [NSString stringWithFormat:T(@"バージョン：%@"), T(kVersion)];
     NSMenuItem* h0 = [self info:m]; h0.title = T(@"GohanKuuda（実験用 CUDA 方式。NVIDIA の CUDA ではありません）");
     m = top;
     [m addItem:[NSMenuItem separatorItem]];
@@ -639,20 +639,20 @@ static BOOL isDark(NSAppearance* a) {
     long age = s["time"].empty() ? 9999 : long(time(nullptr)) - atol(s["time"].c_str());
     BOOL alive = self.service.running;
     NSString* serviceText; NSString* serviceLabel = nil;
-    if (self.paused) { serviceText = T(@"一時停止中です（受付に入れたものは、再開すると動きます）"); serviceLabel = T(@"停止中"); }
+    if (self.paused) { serviceText = T(@"一時停止中です（受付フォルダーのファイルは、再開後に実行します）"); serviceLabel = T(@"停止中"); }
     else if (!alive && self.serviceClash) {
-        serviceText = T(@"前の常駐が残っていて、新しい常駐を始められません。前の常駐（gohankuuda_resident）が終わると、自動で始め直します"); serviceLabel = T(@"常駐が重複");
+        serviceText = T(@"以前の常駐プログラムが残っているため、新しく起動できません。以前のもの（gohankuuda_resident）が終了すると、自動で起動し直します"); serviceLabel = T(@"常駐が重複");
         if ([NSDate timeIntervalSinceReferenceDate] - self.clashTried >= 5) [self startService];
     }
-    else if (!alive) { serviceText = T(@"常駐の仕組みが止まっています"); serviceLabel = T(@"常駐が停止"); }
-    else if (self.state == "building") { serviceText = [NSString stringWithFormat:T(@"組み立て中：%@"), ns(s["job"])]; serviceLabel = T(@"組立中"); }
+    else if (!alive) { serviceText = T(@"常駐プログラムが停止しています"); serviceLabel = T(@"常駐が停止"); }
+    else if (self.state == "building") { serviceText = [NSString stringWithFormat:T(@"組み立て中：%@"), ns(s["job"])]; serviceLabel = T(@"組み立て中"); }
     else if (self.state == "running") serviceText = [NSString stringWithFormat:T(@"実行中：%@"), ns(s["job"])];
-    else if (self.state == "waiting") { serviceText = [NSString stringWithFormat:T(@"負荷が下がるのを待っています：%@"), ns(s["job"])]; serviceLabel = T(@"待機"); }
-    else if (self.state == "idle" && age < 10) serviceText = T(@"待ち受け中です。受付に .cu を入れると動きます");
-    else { serviceText = T(@"状態が読めません"); serviceLabel = @"?"; }
-    if (gone) { serviceText = T(@"フォルダーが移されたため、状態が読めません"); serviceLabel = T(@"移動"); }   // v6.7: the reason, instead of "?"
+    else if (self.state == "waiting") { serviceText = [NSString stringWithFormat:T(@"負荷が下がるまで待機中：%@"), ns(s["job"])]; serviceLabel = T(@"待機"); }
+    else if (self.state == "idle" && age < 10) serviceText = T(@"待機中です。受付フォルダーに .cu を入れると実行します");
+    else { serviceText = T(@"状態を読み込めません"); serviceLabel = @"?"; }
+    if (gone) { serviceText = T(@"フォルダーが移動したため、状態を読み込めません"); serviceLabel = T(@"移動"); }   // v6.7: the reason, instead of "?"
     BOOL busyNow = self.state == "building" || self.state == "running" || self.state == "waiting";
-    if (busyNow) serviceText = [serviceText stringByAppendingString:T(@"（時間と量は、変えて 2 秒ほどでこの計算にも効きます。使っている量より小さくすると止まります）")];
+    if (busyNow) serviceText = [serviceText stringByAppendingString:T(@"（時間と量の変更は、約 2 秒後にこの計算にも適用されます。使用量より小さくすると停止します）")];
     self.serviceLine.title = serviceText;
 
     // The program's own status file: the running job's, else the last job's.
@@ -668,16 +668,16 @@ static BOOL isDark(NSAppearance* a) {
     const std::string& pst = p["state"];
     BOOL dark = isDark(self.item.button.effectiveAppearance);
     NSString *progText, *label;
-    if (pst == "gpu" || pst == "both") { progText = pst == "both" ? T(@"GPUとCPUで比べるプログラムが動作中") : T(@"GPU方式のプログラムが動作中"); label = pst == "both" ? T(@"GPUとCPUで比較中") : T(@"GPU計算中"); }
+    if (pst == "gpu" || pst == "both") { progText = pst == "both" ? T(@"GPUとCPUを比較するプログラムが動作中") : T(@"GPU方式のプログラムが動作中"); label = pst == "both" ? T(@"GPUとCPUで比較中") : T(@"GPU計算中"); }
     else if (pst == "cpu") { progText = T(@"CPU方式のプログラムが動作中"); label = T(@"CPU計算中"); }
     else { progText = T(@"待機中"); label = @"GPU"; }
     const std::string& ending = p["ending"];
     bool abnormalEnd = s2c::monitor::abnormal(ending);
     if (abnormalEnd) {
-        progText = ending == "fault" ? T(@"異常終了：ディスクに置いたメモリーの読み書きに失敗しました。結果は使わないでください")
-                                     : T(@"異常終了：プログラムが途中で消えました。結果は使わないでください");
+        progText = ending == "fault" ? T(@"異常終了：ディスク上のメモリーの読み書きに失敗しました。結果は使用しないでください")
+                                     : T(@"異常終了：プログラムが途中で消失しました。結果は使用しないでください");
         label = T(@"異常終了");
-    } else if (ending == "signal" && pst == "idle") progText = T(@"途中で止められました。結果は最後まで計算されていません");
+    } else if (ending == "signal" && pst == "idle") progText = T(@"途中で停止しました。計算は完了していません");
     if (serviceLabel && !abnormalEnd) label = serviceLabel;
 
     NSFont* font = [NSFont menuBarFontOfSize:0];
@@ -692,7 +692,7 @@ static BOOL isDark(NSAppearance* a) {
     // status file; a program that has ended holds nothing. Shown while pseudo VRAM is on.
     NSString* fake = [self fakeText:s program:self.state == "running" ? p : KV()];
     if (fake) rest = [NSString stringWithFormat:@"%@ ｜ %@", rest, fake];
-    self.item.button.toolTip = fake ? T(@"擬似VRAM（実験用）：使っている量 / 設定した量") : nil;
+    self.item.button.toolTip = fake ? T(@"擬似VRAM（実験用）：使用量 / 設定量") : nil;
     [title appendAttributedString:[[NSAttributedString alloc] initWithString:rest
         attributes:abnormalEnd ? @{NSFontAttributeName: font, NSForegroundColorAttributeName: NSColor.systemRedColor} : @{NSFontAttributeName: font}]];
     self.item.button.attributedTitle = title;
@@ -733,33 +733,33 @@ static BOOL isDark(NSAppearance* a) {
     double total = num("mem_total"), avail = num("mem_available"), reserve = num("mem_reserve"), usable = num("mem_usable");
     double budget = num("mem_budget"), gws = num("gpu_working_set"), gbuf = num("gpu_max_buffer"), gmax = num("gpu_max"), gbud = num("gpu_budget");
     double jb = num("job_budget"), jp = num("job_peak"), dfree = num("disk_free");
-    self.memPlaceRam.title = [NSString stringWithFormat:T(@"本体のメモリー：全体 %@、いま使える %@（システムの予備 %@）"), gb(total), gb(avail), gb(reserve)];
+    self.memPlaceRam.title = [NSString stringWithFormat:T(@"本体のメモリー：全体 %@、現在使用可能 %@（システムの予備 %@）"), gb(total), gb(avail), gb(reserve)];
     self.ramBar.doubleValue = total > 0 && avail >= 0 ? 1 - avail / total : 0; self.ramBar.hidden = total <= 0;
-    self.memPlaceGpu.title = [NSString stringWithFormat:T(@"GPU（%@）：使うよう勧める量 %@、1 つのバッファーの最大 %@%@"), (s["gpu_name"].empty() ? T(@"不明") : ns(s["gpu_name"])),
+    self.memPlaceGpu.title = [NSString stringWithFormat:T(@"GPU（%@）：推奨使用量 %@、1 つのバッファーの最大値 %@%@"), (s["gpu_name"].empty() ? T(@"不明") : ns(s["gpu_name"])),
         gb(gws), gb(gbuf), s["gpu_unified"] == "1" ? T(@"、本体のメモリーと共有") : @""];
-    self.memPlaceDisk.title = s["disk_mount"].empty() ? T(@"ディスク（ディスクに置く機能）：選ばれていません")
-        : [NSString stringWithFormat:T(@"ディスク（ディスクに置く機能）：%@、空き %@"), placeName(s["disk_mount"]), gb(dfree)];
+    self.memPlaceDisk.title = s["disk_mount"].empty() ? T(@"ディスク（擬似VRAM）：未選択")
+        : [NSString stringWithFormat:T(@"ディスク（擬似VRAM）：%@、空き %@"), placeName(s["disk_mount"]), gb(dfree)];
     double cap = num("mem_cap"), room = num("disk_room");
-    self.memMaxLine.title = [NSString stringWithFormat:T(@"上限：%@（本体で使える %@、ディスクの余裕 %@ の小さい方）、GPU の分 %@"),
+    self.memMaxLine.title = [NSString stringWithFormat:T(@"上限：%@（本体の使用可能量 %@ とディスクの余裕 %@ の小さい方）、GPU 用 %@"),
         memText(cap), memText(usable), memText(room), memText(gmax)];
-    self.memBudgetLine.title = [NSString stringWithFormat:T(@"次の仕事に割り当てる量：%@、GPU の分 %@"), memText(budget), memText(gbud)];
+    self.memBudgetLine.title = [NSString stringWithFormat:T(@"次の計算への割り当て量：%@、GPU 用 %@"), memText(budget), memText(gbud)];
     self.budgetBar.doubleValue = total > 0 && budget >= 0 ? budget / total : 0; self.budgetBar.hidden = total <= 0;
     if (jb > 0) {
-        self.memJobLine.title = [NSString stringWithFormat:T(@"いまの仕事：使っている量の最大 %@ ／ 割り当て %@"), gb(jp), gb(jb)];
+        self.memJobLine.title = [NSString stringWithFormat:T(@"実行中の計算：最大使用量 %@ ／ 割り当て量 %@"), gb(jp), gb(jb)];
         self.jobBar.doubleValue = jp > 0 ? std::min(1.0, jp / jb) : 0; self.jobBar.hidden = NO;
-    } else { self.memJobLine.title = T(@"いまの仕事：なし"); self.jobBar.hidden = YES; }
+    } else { self.memJobLine.title = T(@"実行中の計算：なし"); self.jobBar.hidden = YES; }
     if (!self.memSteps) [self rebuildMemSlider];
     if (!self.diskSteps) [self rebuildDiskSlider];
 
     if (last) {
         KV r = readKV([[sub(@"outbox") stringByAppendingPathComponent:last] stringByAppendingPathComponent:@"result.txt"]);
         std::string v = r["verdict"];
-        NSString* jv = v.rfind("finished (exit 0)", 0) == 0 ? T(@"成功") : v.rfind("build failed", 0) == 0 ? T(@"組み立ての失敗")
-                     : v == "run ended with over the time limit" ? T(@"時間の上限で止めました") : v == "run ended with over the memory budget" ? T(@"メモリーの割り当てを超えたので止めました")
-                     : v == "run ended with over the pseudo VRAM limit" ? T(@"擬似VRAM の量を超えたので止めました") : v.find("stopped from the menu") != std::string::npos ? T(@"メニューから止めました")
+        NSString* jv = v.rfind("finished (exit 0)", 0) == 0 ? T(@"成功") : v.rfind("build failed", 0) == 0 ? T(@"組み立て失敗")
+                     : v == "run ended with over the time limit" ? T(@"時間の上限に達したため停止しました") : v == "run ended with over the memory budget" ? T(@"メモリーの割り当て量を超えたため停止しました")
+                     : v == "run ended with over the pseudo VRAM limit" ? T(@"擬似VRAM の量を超えたため停止しました") : v.find("stopped from the menu") != std::string::npos ? T(@"メニューから停止しました")
                      : v.empty() ? T(@"記録なし") : [T(@"失敗：") stringByAppendingString:ns(v)];
         self.lastLine.title = [NSString stringWithFormat:T(@"最後の結果：%@（%@、%@）"), last, jv, r["device"] == "cpu" ? @"CPU" : @"GPU"];
-    } else self.lastLine.title = T(@"最後の結果：まだありません");
+    } else self.lastLine.title = T(@"最後の結果：なし");
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     BOOL cpu = [[d stringForKey:@"device"] isEqualToString:@"cpu"];
     self.gpuItem.state = cpu ? NSControlStateValueOff : NSControlStateValueOn;
@@ -767,14 +767,14 @@ static BOOL isDark(NSAppearance* a) {
     long limit = [d integerForKey:@"runLimit"];
     for (NSMenuItem* i in self.limitItems) i.state = i.tag == limit ? NSControlStateValueOn : NSControlStateValueOff;
     const BOOL jobNow = alive && !s["job"].empty() && s["state"] != "idle" && s["state"] != "stopped", asked = [[NSFileManager defaultManager] fileExistsAtPath:sub(@"stop_job")];
-    self.stopItem.enabled = jobNow && !asked; self.stopItem.title = jobNow && asked ? T(@"　計算を止めています…") : T(@"　いまの計算を止める");
+    self.stopItem.enabled = jobNow && !asked; self.stopItem.title = jobNow && asked ? T(@"　計算を停止しています…") : T(@"　実行中の計算を停止");
     self.pauseItem.title = self.paused ? T(@"再開") : T(@"一時停止");
     self.loginItem.state = [[NSFileManager defaultManager] fileExistsAtPath:agentPath()] ? NSControlStateValueOn : NSControlStateValueOff;
 }
 - (void)choose:(NSString*)device {
     NSOpenPanel* p = [NSOpenPanel openPanel];
     p.canChooseFiles = YES; p.canChooseDirectories = YES; p.allowsMultipleSelection = YES;
-    p.message = [NSString stringWithFormat:T(@"%@ で動かす .cu のファイル、または .cu の入ったフォルダーを選んでください"), [device isEqualToString:@"cpu"] ? @"CPU" : @"GPU"];
+    p.message = [NSString stringWithFormat:T(@"%@ で実行する .cu ファイル、または .cu を含むフォルダーを選択してください"), [device isEqualToString:@"cpu"] ? @"CPU" : @"GPU"];
     [NSApp activateIgnoringOtherApps:YES];
     if ([p runModal] != NSModalResponseOK) return;
     NSFileManager* fm = [NSFileManager defaultManager]; NSMutableArray* bad = [NSMutableArray new];
@@ -786,14 +786,14 @@ static BOOL isDark(NSAppearance* a) {
         NSString* target = [NSString stringWithFormat:@"%@.%@%@", stem, device, dir ? @"" : @".cu"];
         NSString* tmp = [sub(@"inbox") stringByAppendingPathComponent:[@"." stringByAppendingString:target]];
         NSString* dst = [sub(@"inbox") stringByAppendingPathComponent:target];
-        if ([fm fileExistsAtPath:dst]) { [bad addObject:[name stringByAppendingString:T(@"（同じ名前が受付にあります）")]]; continue; }
+        if ([fm fileExistsAtPath:dst]) { [bad addObject:[name stringByAppendingString:T(@"（同じ名前が受付フォルダーにあります）")]]; continue; }
         NSError* e = nil;
         if (![fm copyItemAtPath:u.path toPath:tmp error:&e] || ![fm moveItemAtPath:tmp toPath:dst error:&e])
             [bad addObject:[NSString stringWithFormat:T(@"%@（%@）"), name, e.localizedDescription]];
     }
     if (bad.count) {
-        NSAlert* a = [NSAlert new]; a.messageText = T(@"受付に入れられなかったものがあります");
-        a.informativeText = [[bad componentsJoinedByString:@"\n"] stringByAppendingString:T(@"\n\n.cu のファイルか、.cu の入ったフォルダーを選んでください。")];
+        NSAlert* a = [NSAlert new]; a.messageText = T(@"受付フォルダーに追加できなかったものがあります");
+        a.informativeText = [[bad componentsJoinedByString:@"\n"] stringByAppendingString:T(@"\n\n.cu ファイル、または .cu を含むフォルダーを選択してください。")];
         [a runModal];
     }
     [self refresh];
@@ -822,9 +822,9 @@ static BOOL isDark(NSAppearance* a) {
 - (void)showMemSlider:(uint64_t)capMiB {
     long v = [self.memSteps[self.memSlider.integerValue] longValue];
     long want = [[NSUserDefaults standardUserDefaults] integerForKey:@"memLimitMiB"];
-    NSString* t = v == 0 ? [NSString stringWithFormat:T(@"おまかせ（いまは %@ まで）"), memText(double(capMiB) * 1048576)]
-                         : [NSString stringWithFormat:T(@"%@ まで（いま使える最大は %@）"), memText(double(v) * 1048576), memText(double(capMiB) * 1048576)];
-    if (want > 0 && uint64_t(want) > capMiB && v == 0) t = [NSString stringWithFormat:T(@"%@ は多すぎるので、使える最大まで"), memText(double(want) * 1048576)];
+    NSString* t = v == 0 ? [NSString stringWithFormat:T(@"自動（現在は %@ まで）"), memText(double(capMiB) * 1048576)]
+                         : [NSString stringWithFormat:T(@"%@ まで（現在の使用可能量は %@）"), memText(double(v) * 1048576), memText(double(capMiB) * 1048576)];
+    if (want > 0 && uint64_t(want) > capMiB && v == 0) t = [NSString stringWithFormat:T(@"%@ は上限を超えるため、使用可能な最大量まで"), memText(double(want) * 1048576)];
     self.memSliderLabel.stringValue = t;
 }
 - (void)memSliderMoved:(NSSlider*)sl {
@@ -862,19 +862,19 @@ static BOOL isDark(NSAppearance* a) {
     NSUInteger i = MIN((NSUInteger)self.diskSlider.integerValue, self.diskSteps.count - 1);
     NSString* v = self.diskSteps[i]; NSString* room = memText(double(roomMiB) * 1048576);
     uint64_t use = roomMiB < 256 || [v isEqualToString:@"off"] ? 0 : [v isEqualToString:@"max"] ? roomMiB : std::min<uint64_t>(uint64_t(v.longLongValue), roomMiB);
-    self.diskSliderLabel.stringValue = mount.length == 0 ? T(@"擬似VRAM：下の「置き場所」を選ぶと使えます")
-        : roomMiB < 256 ? T(@"擬似VRAM：この置き場所は、安全に使える空きが足りません")
-        : use == 0 ? [NSString stringWithFormat:T(@"擬似VRAM：使わない（安全な最大 %@）"), room]
-        : use == roomMiB ? [NSString stringWithFormat:T(@"擬似VRAM：%@（安全な最大）"), room]
-        : [NSString stringWithFormat:T(@"擬似VRAM：%@（安全な最大 %@）"), memText(double(use) * 1048576), room];
+    self.diskSliderLabel.stringValue = mount.length == 0 ? T(@"擬似VRAM：下の「保存先」を選択すると使用できます")
+        : roomMiB < 256 ? T(@"擬似VRAM：この保存先は、安全に使用できる空き容量が不足しています")
+        : use == 0 ? [NSString stringWithFormat:T(@"擬似VRAM：使用しない（安全な最大量 %@）"), room]
+        : use == roomMiB ? [NSString stringWithFormat:T(@"擬似VRAM：%@（安全な最大量）"), room]
+        : [NSString stringWithFormat:T(@"擬似VRAM：%@（安全な最大量 %@）"), memText(double(use) * 1048576), room];
     KV s = readKV(sub(@"status.txt")); double base = strtod(s["gpu_working_set"].c_str(), nullptr), fake = double(use) * 1048576;
-    self.vramLine.title = base <= 0 ? T(@"　合計：GPU の情報を待っています")
-        : use ? [NSString stringWithFormat:T(@"　合計 %@ ＝ 本体 %@ ＋ 擬似VRAM %@"), memText(base + fake), memText(base), memText(fake)] : [NSString stringWithFormat:T(@"　合計 %@（本体だけ）"), memText(base)];
+    self.vramLine.title = base <= 0 ? T(@"　合計：GPU の情報を取得中です")
+        : use ? [NSString stringWithFormat:T(@"　合計 %@ ＝ 本体 %@ ＋ 擬似VRAM %@"), memText(base + fake), memText(base), memText(fake)] : [NSString stringWithFormat:T(@"　合計 %@（本体のみ）"), memText(base)];
     uint64_t good = safemax::suggest(roomMiB << 20, safemax::ram());
-    self.suggestItem.title = [NSString stringWithFormat:T(@"　おすすめの量にする（%@）"), memText(double(good))]; self.suggestItem.hidden = mount.length == 0 || good < safemax::kStep; self.suggestItem.enabled = uint64_t(good >> 20) != use;
+    self.suggestItem.title = [NSString stringWithFormat:T(@"　推奨量に設定（%@）"), memText(double(good))]; self.suggestItem.hidden = mount.length == 0 || good < safemax::kStep; self.suggestItem.enabled = uint64_t(good >> 20) != use;
     double speed = [[NSUserDefaults standardUserDefaults] doubleForKey:@"diskSpeed"], sec = speed > 0 ? fake / speed : 0;
     self.vramHint.hidden = sec <= 0;
-    if (sec > 0) self.vramHint.title = [NSString stringWithFormat:sec > [[NSUserDefaults standardUserDefaults] integerForKey:@"runLimit"] ? T(@"　全部使う計算は約 %@。設定の時間より長く、途中で止まります") : T(@"　全部使う計算は約 %@（めやす）"),
+    if (sec > 0) self.vramHint.title = [NSString stringWithFormat:sec > [[NSUserDefaults standardUserDefaults] integerForKey:@"runLimit"] ? T(@"　全量を使用する計算は約 %@。設定時間を超えるため、途中で停止します") : T(@"　全量を使用する計算は約 %@（目安）"),
         sec < 90 ? [NSString stringWithFormat:T(@"%.0f 秒"), std::max(1.0, sec)] : [NSString stringWithFormat:T(@"%.0f 分"), sec / 60]];
 }
 - (void)useSuggested {
@@ -901,8 +901,8 @@ static BOOL isDark(NSAppearance* a) {
     [self.placeMenu removeAllItems];
     for (const places::Place& p : places::list()) {
         NSString* name = placeName(p.mount); BOOL small = p.room < (256ull << 20);
-        NSString* t = !p.present ? [NSString stringWithFormat:T(@"%@（つながっていません）"), name] : small ? [NSString stringWithFormat:T(@"%@（余裕が足りません）"), name]
-            : [NSString stringWithFormat:T(@"%@（%@、安全な最大 %@）"), name, p.kind == "external" ? T(@"外づけ") : T(@"内蔵"), memText(double(p.room))];
+        NSString* t = !p.present ? [NSString stringWithFormat:T(@"%@（未接続）"), name] : small ? [NSString stringWithFormat:T(@"%@（空き容量不足）"), name]
+            : [NSString stringWithFormat:T(@"%@（%@、安全な最大量 %@）"), name, p.kind == "external" ? T(@"外付け") : T(@"内蔵"), memText(double(p.room))];
         NSMenuItem* i = [self.placeMenu addItemWithTitle:t action:@selector(choosePlace:) keyEquivalent:@""];
         i.target = self; i.representedObject = ns(p.mount); i.enabled = p.present && !small; i.state = p.current ? NSControlStateValueOn : NSControlStateValueOff;
     }
@@ -910,10 +910,10 @@ static BOOL isDark(NSAppearance* a) {
 - (void)placeAlert:(NSString*)title text:(NSString*)text { [NSApp activateIgnoringOtherApps:YES]; NSAlert* a = [NSAlert new]; a.messageText = title; a.informativeText = text; [a runModal]; }
 // A program checks the saved record when it first keeps memory on disk, so the record changes only between jobs.
 - (void)choosePlace:(NSMenuItem*)i {
-    if (self.service.running && readKV(sub(@"status.txt"))["state"] != "idle") { [self placeAlert:T(@"仕事が動いているあいだは、置き場所を変えられません") text:T(@"仕事が終わってから、もう一度選んでください。")]; return; }
+    if (self.service.running && readKV(sub(@"status.txt"))["state"] != "idle") { [self placeAlert:T(@"計算の実行中は、保存先を変更できません") text:T(@"計算が終了してから、もう一度選択してください。")]; return; }
     std::string why = "missing", dir;
     for (const places::Place& p : places::list()) if ([ns(p.mount) isEqualToString:i.representedObject]) { why = places::choose(p); dir = p.dir; }
-    if (!why.empty()) { [self placeAlert:T(@"置き場所を変えられませんでした") text:[NSString stringWithFormat:T(@"前の置き場所のままです。（%@）"), ns(why)]]; return; }
+    if (!why.empty()) { [self placeAlert:T(@"保存先を変更できませんでした") text:[NSString stringWithFormat:T(@"以前の保存先を維持しています。（%@）"), ns(why)]]; return; }
     [[NSUserDefaults standardUserDefaults] setObject:ns(dir) forKey:@"diskDir"];
     [self measureSpeed:dir];
     [self settingsChanged];
@@ -944,14 +944,14 @@ static BOOL isDark(NSAppearance* a) {
     NSFileManager* fm = [NSFileManager defaultManager];
     if ([fm fileExistsAtPath:agentPath()]) { [fm removeItemAtPath:agentPath() error:nil]; [self refresh]; return; }
     NSAlert* a = [NSAlert new];
-    a.messageText = T(@"ログインのときに GohanKuuda を起動しますか？");
-    a.informativeText = [NSString stringWithFormat:T(@"次のファイルを作ります。外すときは、もう一度この項目を押してください。\n%@"), agentPath()];
-    [a addButtonWithTitle:T(@"起動する")]; [a addButtonWithTitle:T(@"やめる")];
+    a.messageText = T(@"ログイン時に GohanKuuda を起動しますか？");
+    a.informativeText = [NSString stringWithFormat:T(@"次のファイルを作成します。解除する場合は、もう一度この項目を選択してください。\n%@"), agentPath()];
+    [a addButtonWithTitle:T(@"起動")]; [a addButtonWithTitle:T(@"キャンセル")];
     [NSApp activateIgnoringOtherApps:YES];
     if ([a runModal] != NSAlertFirstButtonReturn) return;
     NSDictionary* plist = @{@"Label": kAgentLabel, @"ProgramArguments": @[@"/usr/bin/open", [[NSBundle mainBundle] bundlePath]], @"RunAtLoad": @YES};
     [fm createDirectoryAtPath:[agentPath() stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
-    if (![plist writeToURL:[NSURL fileURLWithPath:agentPath()] error:nil]) { NSAlert* e = [NSAlert new]; e.messageText = T(@"設定のファイルを作れませんでした"); [e runModal]; }
+    if (![plist writeToURL:[NSURL fileURLWithPath:agentPath()] error:nil]) { NSAlert* e = [NSAlert new]; e.messageText = T(@"設定ファイルを作成できませんでした"); [e runModal]; }
     [self refresh];
 }
 // v6.7: the popup. With the new place known: explain, and open again there on the first button. Else: let the person choose
@@ -964,7 +964,7 @@ static BOOL isDark(NSAppearance* a) {
     if ([a runModal] != NSAlertFirstButtonReturn) return;
     if (!now) {
         NSOpenPanel* p = [NSOpenPanel openPanel]; p.canChooseDirectories = YES; p.canChooseFiles = NO; p.allowsMultipleSelection = NO;
-        p.message = T(@"GohanKuuda のアプリがあるフォルダーを選んでください");
+        p.message = T(@"GohanKuuda のアプリがあるフォルダーを選択してください");
         if ([p runModal] != NSModalResponseOK || !p.URL.path.length) return;
         now = p.URL.path; gNewAppName = appIn(now);
         if (!gNewAppName || inTrash(now)) {
@@ -987,15 +987,15 @@ static BOOL isDark(NSAppearance* a) {
     if (rootGone()) { [self askMoved]; return; }   // v6.8 (C): the old place would show every file as missing
     BOOL good = NO; NSString* r = checkReport(&good);
     [NSApp activateIgnoringOtherApps:YES];
-    NSAlert* a = [NSAlert new]; a.messageText = good ? T(@"ファイルの確かめ：問題はありません") : T(@"ファイルの確かめ：問題が見つかりました");
+    NSAlert* a = [NSAlert new]; a.messageText = good ? T(@"ファイルの検査：問題はありません") : T(@"ファイルの検査：問題が見つかりました");
     a.informativeText = r; if (!good) a.alertStyle = NSAlertStyleWarning; [a runModal];
 }
 // v6.7: the status and the settings made anew. Nothing is removed: the two files are kept under a dated name.
 - (void)remakeState {
     [NSApp activateIgnoringOtherApps:YES];
-    NSAlert* a = [NSAlert new]; a.messageText = T(@"状態と設定を作り直しますか？");
-    a.informativeText = T(@"することは次のとおりです。\n・常駐を止めて、始め直します（動いている仕事は止まります）。\n・状態と設定のファイルは、消さずに、名前に日時を付けて残します。\n・受付と結果のフォルダーが無ければ作ります（中身は消しません）。\n・メモリー、ディスク、動かし先、時間の上限の設定を、はじめの値に戻します。");
-    [a addButtonWithTitle:T(@"やめる")]; [a addButtonWithTitle:T(@"作り直す")];   // the safe answer is the default
+    NSAlert* a = [NSAlert new]; a.messageText = T(@"状態と設定を再作成しますか？");
+    a.informativeText = T(@"次の処理を行います。\n・常駐プログラムを停止し、起動し直します（実行中の計算は停止します）。\n・状態ファイルと設定ファイルは削除せず、名前に日時を付けて残します。\n・受付フォルダーと結果フォルダーがない場合は作成します（内容は削除しません）。\n・メモリー、ディスク、使用する装置、時間の上限の設定を、初期値に戻します。");
+    [a addButtonWithTitle:T(@"キャンセル")]; [a addButtonWithTitle:T(@"再作成")];   // the safe answer is the default
     if ([a runModal] != NSAlertSecondButtonReturn) return;
     if (rootGone()) { [self askMoved]; return; }   // the folder is not here: that must be settled first
     [self stopService];
@@ -1012,7 +1012,7 @@ static BOOL isDark(NSAppearance* a) {
     self.memSteps = nil; self.diskSteps = nil;
     if (!self.paused) [self startService];
     [self refresh];
-    NSAlert* b = [NSAlert new]; b.messageText = T(@"作り直しました");
+    NSAlert* b = [NSAlert new]; b.messageText = T(@"再作成しました");
     b.informativeText = [NSString stringWithFormat:T(@"残したファイル：%@"), kept.count ? [kept componentsJoinedByString:@"、"] : T(@"（なし）")]; [b runModal];
 }
 - (void)quit { [self stopService]; [NSApp terminate:nil]; }

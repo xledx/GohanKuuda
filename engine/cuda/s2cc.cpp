@@ -9369,6 +9369,7 @@ static std::string rewriteWarp(const std::string& body) {
 
 /// What in this device code Metal cannot do here, if anything: the message, and its position in `code`.
 static int run(const std::string& cmd, std::string& output);
+static std::string quote(const std::string& s);
 
 /// whether this Mac's Metal compiler has the device-wide fence __threadfence() needs (Metal 3.2,
 /// macOS 15 or later). Checked once by compiling a tiny probe; without a Metal compiler (CPU only) the old behavior stays.
@@ -9379,14 +9380,23 @@ static bool metalHasDeviceFence() {
     if (gCpuOnly) return true;
     std::string log;
     if (run("xcrun -sdk macosx -f metal", log) != 0) return true;
-    std::string probe = "/tmp/s2cc_fence_probe_" + std::to_string(::getpid()) + ".metal";
+#if defined(_WIN32)
+    std::string probe = "s2cc_fence_probe.metal";
+#else
+    // a new file with a name nobody can know beforehand: /tmp is shared, and a link put there must not be followed
+    const char* tmpDir = std::getenv("TMPDIR");
+    std::string probe = std::string(tmpDir && *tmpDir ? tmpDir : "/tmp") + "/s2cc_fence_probe_XXXXXX.metal";
+    const int made = ::mkstemps(probe.data(), 6);
+    if (made < 0) return true;
+    ::close(made);
+#endif
     {
         std::ofstream f(probe);
         f << "#include <metal_stdlib>\nusing namespace metal;\n#if __METAL_VERSION__ < 320\n#error no device-wide fence\n#endif\n"
              "kernel void k(device uint* p [[buffer(0)]]) { atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, "
              "thread_scope_device); p[0] = 1; }\n";
     }
-    known = run("xcrun -sdk macosx metal -c '" + probe + "' -o /dev/null", log) == 0 ? 1 : 0;
+    known = run("xcrun -sdk macosx metal -c " + quote(probe) + " -o /dev/null", log) == 0 ? 1 : 0;
     std::remove(probe.c_str());
     return known == 1;
 }

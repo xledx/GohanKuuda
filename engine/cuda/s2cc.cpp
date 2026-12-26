@@ -73,6 +73,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -2637,6 +2638,7 @@ static const MacroStatesW31fp& macroStatesW31fp() {
 /// w31fq: string literals in device code. The steps that write CUDA's names as Metal's (sinf, /, float2, double, ...) also
 /// changed the text inside "...". A literal is now a mark ("@s2c12@") during those steps and comes back at the end.
 static std::vector<std::pair<std::string, std::string>> gDefines;   // from -D (w20n: moved up)
+static std::string gLateTextW32a;   // w32a: s2cc's headers that this file reads, then the -D names that would have changed them
 static std::vector<std::string> gLiteralsW31fq;
 static std::map<std::string, size_t> gLiteralIdsW31fq;
 static std::string hideLiteralsW31fq(const std::string& code) {
@@ -17629,6 +17631,7 @@ static std::string generateHost(const Scan& readScan, const DeviceCode& dev, boo
       // w20e: atomicAdd_system and friends need compute capability 6.0: such a program says so in GPU mode too. Metal's
       // atomics are not atomic against the host, so the launch waits for the kernel (below): the two never overlap.
       << (systemAtomics ? "#include <cstdlib>\nstatic const int __s2c_system_atomics = (setenv(\"SSD2CUDA_GPU_CC\", \"6.0\", 0), 0);\n" : "")
+      << gLateTextW32a   // w32a: usually empty
       << body;   // starts with the #line marker for the .cu file
     return o.str();
 }
@@ -18150,6 +18153,68 @@ static std::string expandIncludes(const std::string& path, bool inBody) {   // w
     return out;
 }
 
+// w32a: `-DN=10` replaced N inside s2cc's own headers too (template <int N> ...) and the program did not build, while CUDA's
+// headers have no such names. A -D name that is a word of these headers' code is therefore defined after them: the generated
+// host code reads the headers that the file uses first. A name the headers ask for (#if, #ifdef, #ifndef) or define
+// themselves, and one that starts with _, stays on the command line as before.
+static std::set<std::string> lateNamesW32a(const std::string& includeDir) {
+    std::set<std::string> late, early;
+    for (const auto& [n, v] : gDefines) {
+        const std::string name = n.substr(0, n.find('('));
+        if (!name.empty() && name[0] != '_' && name != "saturate") late.insert(name);   // saturate: see generateHost
+    }
+    if (late.empty()) return late;
+    std::set<std::string> words;
+    std::error_code ec;
+    for (std::filesystem::recursive_directory_iterator it(includeDir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file()) continue;
+        std::istringstream lines(withoutCommentsAndLiterals(readFile(it->path().string())));
+        bool more = false, asks = false;
+        for (std::string line; std::getline(lines, line);) {
+            std::vector<std::string> w;
+            for (size_t i = 0; i < line.size();) {
+                size_t j = i;
+                while (j < line.size() && isIdent(line[j])) ++j;
+                if (j == i) { ++i; continue; }
+                w.push_back(line.substr(i, j - i));
+                i = j;
+            }
+            const size_t first = line.find_first_not_of(" \t");
+            const bool directive = !more && first != std::string::npos && line[first] == '#' && !w.empty();
+            if (!more) asks = directive && (w[0].rfind("if", 0) == 0 || w[0] == "elif");
+            if (asks) early.insert(w.begin(), w.end());
+            else if (directive && w[0] == "define" && w.size() > 1) early.insert(w[1]);
+            for (const std::string& x : w) if (late.count(x)) words.insert(x);
+            more = !line.empty() && line.back() == '\\';
+        }
+    }
+    for (const std::string& n : early) words.erase(n);
+    return words;
+}
+/// The headers of s2cc that a file reads (as the preprocessor finds them, in that order), then the late names.
+static std::string lateTextW32a(const std::string& compile, const std::string& input, const std::string& includeDir,
+                                const std::string& pre, const std::set<std::string>& late) {
+    std::string out, log;
+    if (run(compile + " -E -w " + quote(input) + " -o " + quote(pre), log) == 0) {
+        std::istringstream in(readFile(pre));
+        std::set<std::string> seen;
+        static const std::regex marker(R"re(^#\s+\d+\s+"((?:[^"\\]|\\.)*)" 1\b.*$)re");
+        for (std::string line; std::getline(in, line);) {
+            std::smatch m;
+            if (line.empty() || line[0] != '#' || !std::regex_match(line, m, marker)) continue;
+            const std::string file = markerPathW31gv(m[1]);
+            if (file.rfind(includeDir + "/", 0) != 0 || !seen.insert(file).second) continue;
+            const std::string name = file.substr(file.rfind('/') + 1);
+            if (name == "s2c_cpu_begin.h" || name == "s2c_cpu_end.h" || (name.size() > 4 && name.substr(name.size() - 4) == ".inc")) continue;   // parts of others
+            out += "#include \"" + file + "\"\n";
+        }
+    }
+    std::remove(pre.c_str());
+    for (const auto& [n, v] : gDefines)
+        if (late.count(n.substr(0, n.find('(')))) out += "#define " + n + " " + v + "\n";
+    return out;
+}
+
 int main(int argc, char** argv) {
     std::vector<std::string> cuFiles, hostFiles;
     // -cpu-only: no Metal at all (CPU mode only). The only way on computers other than Macs; on a Mac it
@@ -18160,6 +18225,7 @@ int main(int argc, char** argv) {
     bool cpuOnly = true;
 #endif
     std::string output, extra, moduleFor;
+    std::vector<std::pair<std::string, std::string>> definesW32a;   // each -D as given and its name
     for (int i = 1; i < argc; ++i) {
         std::string a = slashes(argv[i]);
         if (a == "-o" && i + 1 < argc) output = slashes(argv[++i]);
@@ -18181,6 +18247,7 @@ int main(int argc, char** argv) {
             size_t eq = d.find('=');
             gDefines.push_back({d.substr(0, eq), eq == std::string::npos ? "1" : d.substr(eq + 1)});
             extra += " " + quote(a);
+            definesW32a.push_back({" " + quote(a), d.substr(0, d.find_first_of("(="))});
         } else if (a.rfind("-O", 0) == 0) extra += " " + quote(a);
         else if (a == "-h" || a == "--help") {
             std::printf("usage: s2cc file.cu [more .cu/.cpp/.c files] [-o program] [-Idir] [-DNAME] [-O2] [-cpu-only] [-devices=N]\n"
@@ -18239,6 +18306,12 @@ int main(int argc, char** argv) {
     gCpuOnly = cpuOnly;
 
     std::string root = projectRoot();
+    // w32a: the options for the C++ files: `extra` without the names that are defined after s2cc's headers
+    const std::set<std::string> lateW32a = lateNamesW32a(root + "/cuda/include");
+    std::string extraCpp = extra;
+    if (!lateW32a.empty())
+        for (const auto& [option, name] : definesW32a)
+            if (lateW32a.count(name)) if (size_t at = extraCpp.find(option); at != std::string::npos) extraCpp.erase(at, option.size());
     std::string genDir = root + "/build/s2c";
     makeDir(root + "/build");
     makeDir(genDir);
@@ -18675,6 +18748,10 @@ int main(int argc, char** argv) {
         gCheckFailed = false;
         gReportSplit = verbose;
         gSplitReport.clear();
+        gLateTextW32a.clear();
+        if (!lateW32a.empty())
+            gLateTextW32a = lateTextW32a(compiler + " -x c++ -std=c++17 -D__CUDACC__ -I" + quote(root + "/cuda/include") + extra, input,
+                                         root + "/cuda/include", genDir + "/" + stem + ".late.ii", lateW32a);
         std::string host = generateHost(scan, dev, true);
 
         writeFile(hostPath, host);
@@ -18684,7 +18761,7 @@ int main(int argc, char** argv) {
         // split kernel in which the expansion shows a wait or a call it did not expect is not split.
         if (host.find("#pragma s2c_split_check") != std::string::npos) {
             std::string pre = genDir + "/" + stem + ".split-check.ii", log;
-            std::string cmd = compiler + " -std=c++17 -E -w -I" + quote(root + "/cuda/include") + extra;
+            std::string cmd = compiler + " -std=c++17 -E -w -I" + quote(root + "/cuda/include") + extraCpp;
 #if defined(__APPLE__)
             if (!cpuOnly) cmd += " -I" + quote(root + "/third_party/metal-cpp");
 #elif defined(_WIN32)
@@ -18808,10 +18885,16 @@ int main(int argc, char** argv) {
         }();
     // Compile C translation units separately. Clang applies -std to every input
     // even when -x switches languages. Keep host argument order for the linker.
-    size_t cIndex = 0;
+    size_t cIndex = 0, lateIndexW32a = 0;
     for (const std::string& h : hostFiles) {
         if (h.substr(h.rfind('.') + 1) != "c") {
-            others += " " + quote(h);
+            if (lateW32a.empty()) { others += " " + quote(h); continue; }
+            const std::string whole = slashes(absolute(h));   // w32a: read through a small file that has the late names
+            const std::string wrap = genDir + "/" + slashes(output).substr(slashes(output).rfind('/') + 1) + ".host" + std::to_string(lateIndexW32a++) + ".cpp";
+            writeFile(wrap, "// Generated by s2cc from " + h + ". Do not edit.\n" +
+                                lateTextW32a(compiler + " -x c++ -std=c++17 -I" + quote(root + "/cuda/include") + extra, h, root + "/cuda/include", wrap + ".ii", lateW32a) +
+                                "#include \"" + whole + "\"\n");
+            others += " " + quote(wrap);
             continue;
         }
         std::string obj = genDir + "/" + slashes(output).substr(slashes(output).rfind('/') + 1)
@@ -18854,7 +18937,7 @@ int main(int argc, char** argv) {
         // CPU mode agree with the GPU. The host code of the program gets the same rules.
         // w15: locals start at zero (a lane's register that only lane 0 sets, then shfl: cdpAdvancedQuicksort), when the
         // compiler takes the flag
-        std::string cmd = compiler + (gTileFloatParam ? " -std=c++20" : " -std=c++17") + " -O2 -w -fwrapv -fno-strict-float-cast-overflow" + zeroInit + " -I" + quote(root + "/cuda/include") + extra;
+        std::string cmd = compiler + (gTileFloatParam ? " -std=c++20" : " -std=c++17") + " -O2 -w -fwrapv -fno-strict-float-cast-overflow" + zeroInit + " -I" + quote(root + "/cuda/include") + extraCpp;
         for (const std::string& n : ownLibraryNames) cmd += " -fno-builtin-" + n;
         const std::string rspNameW31gx = genDir + "/" + slashes(output).substr(slashes(output).rfind('/') + 1) + (gen == generated ? "" : ".gpu-only");
         if (partW31gx) {

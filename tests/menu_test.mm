@@ -47,8 +47,8 @@ int main(int c, char** v) { @autoreleasepool {
     [d setObject:@"ja" forKey:@"uiLanguage"]; [a buildMenu];
     a.service = [NSTask new]; a.service.launchPath = @"/bin/sleep"; a.service.arguments = @[@"30"]; [a.service launch]; NSString* sj = sub(@"stop_job"); [NSFileManager.defaultManager removeItemAtPath:sj error:nil];
     state(@"idle", 34 * G, @"/System/Volumes/Data"); [a refresh]; ck(!a.stopItem.enabled, "計算がないときは止めるを選べない"); [a stopJob]; ck(![NSFileManager.defaultManager fileExistsAtPath:sj], "計算がないときは何も書かない");
-    state(@"running\njob=J1", 34 * G, @"/System/Volumes/Data"); [a refresh]; ck(a.stopItem.enabled && [a.stopItem.title containsString:@"いまの計算を止める"], "計算中は選べる"); ck([a.serviceLine.title containsString:@"2 秒ほど"], "設定がすぐ効くと書いてある");
-    [a stopJob]; ck([[NSString stringWithContentsOfFile:sj encoding:NSUTF8StringEncoding error:nil] isEqualToString:@"J1"], "計算の名前を渡す"); ck(!a.stopItem.enabled && [a.stopItem.title containsString:@"止めています"], "押したあとは待つ表示");
+    state(@"running\njob=J1", 34 * G, @"/System/Volumes/Data"); [a refresh]; ck(a.stopItem.enabled && [a.stopItem.title containsString:@"実行中の計算を停止"], "計算中は選べる"); ck([a.serviceLine.title containsString:@"約 2 秒"], "設定がすぐ効くと書いてある");
+    [a stopJob]; ck([[NSString stringWithContentsOfFile:sj encoding:NSUTF8StringEncoding error:nil] isEqualToString:@"J1"], "計算の名前を渡す"); ck(!a.stopItem.enabled && [a.stopItem.title containsString:@"停止しています"], "押したあとは待つ表示");
     [NSFileManager.defaultManager removeItemAtPath:sj error:nil]; [a.service terminate];
     NSString* od = [sub(@"outbox") stringByAppendingPathComponent:@"29991231_000000_t"]; [NSFileManager.defaultManager createDirectoryAtPath:od withIntermediateDirectories:YES attributes:nil error:nil];
     for (NSArray* p in @[@[@"run ended with over the time limit", @"時間の上限"], @[@"run ended with over the memory budget", @"メモリーの割り当て"], @[@"run ended with over the pseudo VRAM limit", @"擬似VRAM の量"], @[@"run ended with stopped from the menu", @"メニューから"]]) {

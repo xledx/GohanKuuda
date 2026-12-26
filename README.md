@@ -143,6 +143,18 @@ The menu is in Japanese on a Mac set to Japanese and in English otherwise. The l
 ## Specification
 Details of the converter, the available functions, pseudo VRAM and the resident service are in [SPECIFICATION.md](SPECIFICATION.md) ([Japanese](SPECIFICATION.ja.md)).
 
+## Support this work
+
+GohanKuuda is independent research and art by one person, xledx.
+If you enjoy it, you can support the work through PayPal.
+Support goes toward the cost of continuing the experiments, such as equipment and electricity.
+
+**[Support with PayPal](https://paypal.me/mototaro777)**
+
+Any amount is welcome. Everything here stays free to use, whether or not you support it.
+Support does not buy goods, personal help or a promise that the project will be finished.
+Watching, sharing your thoughts and reporting problems help a great deal too.
+
 ## License
 Apache License 2.0: see [LICENSE](LICENSE), [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 The papers this work builds on are in [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md).

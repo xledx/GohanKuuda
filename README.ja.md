@@ -142,6 +142,18 @@ dist/engine/build/s2cc examples/small.cu -o small && ./small
 ## 仕様書
 変換器、対応する関数、擬似VRAM、常駐プログラムの詳細は [仕様書](SPECIFICATION.ja.md)（[英語版](SPECIFICATION.md)） に記載しています。
 
+## 活動の支援
+
+GohanKuuda は、xledx が個人で続けている研究と制作です。
+気に入っていただけたら、PayPal から活動を支援していただけます。
+いただいた支援は、機材や電気代など、実験と制作を続けるための費用に使います。
+
+**[PayPal で支援する](https://paypal.me/mototaro777)**
+
+金額は自由です。支援がなくても、すべて今までどおり無料で使えます。
+支援へのお返しの品や、個別のサポート、完成の約束はありません。
+見ていただくこと、感想や不具合を知らせていただくことも、大きな力になります。
+
 ## 使用条件
 Apache License 2.0 です。[LICENSE](LICENSE)、[NOTICE](NOTICE)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
 参考にした論文は [謝辞](ACKNOWLEDGMENTS.ja.md) に記載しています。

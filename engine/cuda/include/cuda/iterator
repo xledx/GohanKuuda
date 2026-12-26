@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 xledx
+#pragma once
+// SSD2CUDA w14: cuda::counting_iterator (libcu++), for host code.
+#include <cstddef>
+#include <iterator>
+namespace cuda {
+template <class T> class counting_iterator {
+public:
+    typedef T value_type; typedef T reference; typedef ::std::ptrdiff_t difference_type; typedef const T* pointer;
+    typedef ::std::random_access_iterator_tag iterator_category;
+    constexpr counting_iterator() : v_() {}
+    constexpr explicit counting_iterator(T v) : v_(v) {}
+    constexpr T operator*() const { return v_; }
+    constexpr T operator[](difference_type n) const { return T(v_ + n); }
+    counting_iterator& operator++() { ++v_; return *this; }
+    counting_iterator operator++(int) { counting_iterator o = *this; ++v_; return o; }
+    counting_iterator& operator+=(difference_type n) { v_ = T(v_ + n); return *this; }
+    counting_iterator operator+(difference_type n) const { return counting_iterator(T(v_ + n)); }
+    difference_type operator-(const counting_iterator& o) const { return difference_type(v_) - difference_type(o.v_); }
+    bool operator==(const counting_iterator& o) const { return v_ == o.v_; }
+    bool operator!=(const counting_iterator& o) const { return v_ != o.v_; }
+private:
+    T v_;
+};
+}  // namespace cuda

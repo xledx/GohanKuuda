@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 xledx
+// SSD2CUDA shim: libcu++'s cuda::pipeline and cuda::memcpy_async with a pipeline, for CPU mode only
+// (SSD2CUDA_DEVICE=cpu or s2cc -cpu-only), written for SSD2CUDA from the libcu++ documentation.
+// GPU (Metal) mode stops with an error when device code uses them.
+//
+// How the copies are made (both allowed by libcu++: a copy may complete any time between memcpy_async and
+// the consumer_wait of its stage):
+//   - A thread's own pipeline (thread_scope_thread, cuda::make_pipeline()): the copies of a stage are kept
+//     and made at the consumer_wait that reaches that stage.
+//   - A pipeline shared by a block (pipeline_shared_state, roles or a producer count): the copies are made
+//     at once; producer_acquire waits until every consumer released the stage, consumer_wait until every
+//     producer committed it (counted per stage; the waiting threads let the others run, s2c::cpu::yield).
+#pragma once
+
+#include "s2c_cpu.h"
+#include <cuda/barrier>   // cuda::aligned_size_t, cuda::thread_scope
+
+#include <atomic>
+#include <cstddef>
+#include <cstring>
+#include <vector>
+
+namespace cuda {
+
+enum class pipeline_role { producer, consumer };
+
+/// The state that a block's threads share for one pipeline (declared __shared__).
+template <thread_scope Scope, unsigned char StagesCount> class pipeline_shared_state {
+public:
+    pipeline_shared_state() = default;
+    pipeline_shared_state(const pipeline_shared_state&) = delete;
+    pipeline_shared_state& operator=(const pipeline_shared_state&) = delete;
+
+    // Per stage, how many times it was committed (by any producer) and released (by any consumer) so far.
+    ::std::atomic<unsigned> commits[StagesCount];
+    ::std::atomic<unsigned> releases[StagesCount];
+    ::std::atomic<unsigned> producers{0}, consumers{0};
+};
+
+template <thread_scope Scope> class pipeline;
+
+/// A thread's own pipeline: stages without limit, copies made when a consumer_wait reaches their stage.
+template <> class pipeline<thread_scope_thread> {
+public:
+    pipeline() = default;
+
+    void producer_acquire() {}
+    void producer_commit() { ++committed; }
+    void consumer_wait() {
+        if (consumed == committed) return;   // nothing committed: nothing to wait for
+        ++consumed;
+        flushThrough(consumed);
+    }
+    void consumer_release() {}
+    bool quit() { return true; }
+    /// Waits for every committed stage except the newest `prior` ones.
+    void consumer_wait_prior(unsigned prior) {
+        unsigned target = committed > prior ? committed - prior : 0;
+        if (target > consumed) consumed = target;
+        flushThrough(target);
+    }
+
+    // Used by memcpy_async.
+    void add(void* dst, const void* src, ::std::size_t size) {
+        copies.push_back(Copy{dst, src, size, committed + 1});
+    }
+
+private:
+    struct Copy {
+        void* dst;
+        const void* src;
+        ::std::size_t size;
+        unsigned stage;   // the commit that closes its stage (1, 2, ...)
+    };
+    ::std::vector<Copy> copies;
+    unsigned committed = 0, consumed = 0;
+
+    void flushThrough(unsigned stage) {
+        ::std::size_t keep = 0;
+        for (::std::size_t i = 0; i < copies.size(); ++i) {
+            if (copies[i].stage <= stage) ::std::memcpy(copies[i].dst, copies[i].src, copies[i].size);
+            else copies[keep++] = copies[i];
+        }
+        copies.resize(keep);
+    }
+};
+
+inline pipeline<thread_scope_thread> make_pipeline() { return pipeline<thread_scope_thread>(); }
+
+/// A pipeline shared by the threads of a block (or another group).
+template <thread_scope Scope> class pipeline {
+public:
+    void producer_acquire() {
+        unsigned s = head % stages, round = head / stages;   // the stage's last round must be released
+        while (releases[s].load() < round * consumers) s2c::cpu::yield();
+    }
+    void producer_commit() {
+        commits[head % stages].fetch_add(1);
+        ++head;
+    }
+    void consumer_wait() {
+        unsigned s = tail % stages, round = tail / stages;   // every producer must have committed this round
+        while (commits[s].load() < (round + 1) * producers) s2c::cpu::yield();
+    }
+    void consumer_release() {
+        releases[tail % stages].fetch_add(1);
+        ++tail;
+    }
+    bool quit() { return true; }
+
+    void add(void* dst, const void* src, ::std::size_t size) { ::std::memcpy(dst, src, size); }
+
+    ::std::atomic<unsigned>* commits = nullptr;
+    ::std::atomic<unsigned>* releases = nullptr;
+    unsigned stages = 1, producers = 0, consumers = 0;
+    unsigned head = 0, tail = 0;   // this thread's next stage to produce / to consume
+};
+
+namespace s2c_detail {
+/// Sets up a shared pipeline: the group's threads count themselves by role. It waits for the whole group
+/// twice, like make_pipeline in libcu++ (which is a collective call).
+template <class Group, thread_scope Scope, unsigned char N>
+pipeline<Scope> share(const Group& g, pipeline_shared_state<Scope, N>* st, bool producer) {
+    // __shared__ in CPU mode is one object per worker thread, kept from block to block: start afresh.
+    if (g.thread_rank() == 0) {
+        for (unsigned i = 0; i < N; ++i) st->commits[i].store(0), st->releases[i].store(0);
+        st->producers.store(0);
+        st->consumers.store(0);
+    }
+    g.sync();
+    (producer ? st->producers : st->consumers).fetch_add(1);
+    g.sync();
+    pipeline<Scope> p;
+    p.commits = st->commits;
+    p.releases = st->releases;
+    p.stages = N;
+    p.producers = st->producers.load();
+    p.consumers = st->consumers.load();
+    return p;
+}
+}  // namespace s2c_detail
+
+template <class Group, thread_scope Scope, unsigned char N>
+pipeline<Scope> make_pipeline(const Group& g, pipeline_shared_state<Scope, N>* st, pipeline_role role) {
+    return s2c_detail::share(g, st, role == pipeline_role::producer);
+}
+/// The first producer_count threads of the group produce, the others consume.
+template <class Group, thread_scope Scope, unsigned char N>
+pipeline<Scope> make_pipeline(const Group& g, pipeline_shared_state<Scope, N>* st, ::std::size_t producer_count) {
+    return s2c_detail::share(g, st, g.thread_rank() < producer_count);
+}
+/// Every thread of the group both produces and consumes.
+template <class Group, thread_scope Scope, unsigned char N>
+pipeline<Scope> make_pipeline(const Group& g, pipeline_shared_state<Scope, N>* st) {
+    pipeline<Scope> p = s2c_detail::share(g, st, true);
+    p.consumers = p.producers;
+    return p;
+}
+
+template <thread_scope Scope> void memcpy_async(void* dst, const void* src, ::std::size_t size, pipeline<Scope>& p) {
+    p.add(dst, src, size);
+}
+template <::std::size_t Align, thread_scope Scope>
+void memcpy_async(void* dst, const void* src, aligned_size_t<Align> size, pipeline<Scope>& p) {
+    p.add(dst, src, size.value);
+}
+/// The cooperative form: the first thread of the group copies everything.
+template <class Group, thread_scope Scope>
+void memcpy_async(const Group& g, void* dst, const void* src, ::std::size_t size, pipeline<Scope>& p) {
+    if (g.thread_rank() == 0) p.add(dst, src, size);
+}
+template <class Group, ::std::size_t Align, thread_scope Scope>
+void memcpy_async(const Group& g, void* dst, const void* src, aligned_size_t<Align> size, pipeline<Scope>& p) {
+    if (g.thread_rank() == 0) p.add(dst, src, size.value);
+}
+
+/// Waits for every stage except the newest `Prior` ones (a thread's own pipeline).
+template <unsigned char Prior> void pipeline_consumer_wait_prior(pipeline<thread_scope_thread>& p) {
+    p.consumer_wait_prior(Prior);
+}
+
+}  // namespace cuda

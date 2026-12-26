@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 xledx
+// SSD2CUDA shim: libcu++'s cuda::barrier and cuda::memcpy_async with a barrier, for CPU mode only
+// (SSD2CUDA_DEVICE=cpu or s2cc -cpu-only), written for SSD2CUDA from the libcu++ documentation.
+// GPU (Metal) mode stops with an error when device code uses them.
+//
+// Differences from libcu++:
+//   - memcpy_async copies at once (allowed: the copy may complete any time before the phase completes).
+//   - A completion function is not supported (only the default one).
+//   - wait() lets the block's other threads run while it waits (s2c::cpu::yield), so it works for barriers
+//     of the threads of one block; a barrier shared by several blocks may wait forever if those blocks
+//     are not running at the same time (CPU mode runs as many blocks at once as it has worker threads).
+#pragma once
+
+#include "s2c_cpu.h"
+#include <cuda/atomic>   // cuda::thread_scope
+
+#include <atomic>
+#include <cstddef>
+#include <cstring>
+#include <utility>
+#include <cstdlib>
+
+#include <s2c_cc_claim.h>
+namespace s2c_barrier_claim {
+struct Claim { Claim() { s2c_cc::claim(7); } };
+static Claim claim;
+}
+
+namespace cuda {
+
+/// The size of a copy, promising that the pointers and the size are multiples of Align.
+template <::std::size_t Align> struct aligned_size_t {
+    static constexpr ::std::size_t align = Align;
+    ::std::size_t value;
+    explicit aligned_size_t(::std::size_t size) : value(size) {}
+    operator ::std::size_t() const { return value; }
+};
+
+template <thread_scope Scope> class barrier {
+public:
+    class arrival_token {
+        friend class barrier;
+        unsigned phase = 0;
+    };
+
+    barrier() = default;
+    barrier(::std::ptrdiff_t expected) { init(this, expected); }
+    barrier(const barrier&) = delete;
+    barrier& operator=(const barrier&) = delete;
+
+    friend void init(barrier* b, ::std::ptrdiff_t expected) {
+        b->expected.store(expected);
+        b->pending.store(expected);
+        b->phase.store(0);
+    }
+
+    arrival_token arrive(::std::ptrdiff_t update = 1) {
+        arrival_token tok;
+        tok.phase = phase.load();
+        if (pending.fetch_sub(update) == update) {   // the last arrival of this phase completes it
+            pending.store(expected.load());
+            phase.fetch_add(1);
+        }
+        return tok;
+    }
+
+    void wait(arrival_token&& tok) const {
+        while (phase.load() == tok.phase) s2c::cpu::yield();
+    }
+
+    void arrive_and_wait() { wait(arrive()); }
+
+    /// Arrives and leaves: later phases expect one thread fewer.
+    void arrive_and_drop() {
+        expected.fetch_sub(1);
+        arrive();
+    }
+
+    static constexpr ::std::ptrdiff_t max() noexcept { return 0x7fffffff; }
+
+private:
+    ::std::atomic<::std::ptrdiff_t> expected{0}, pending{0};
+    ::std::atomic<unsigned> phase{0};
+};
+
+template <thread_scope Scope> void memcpy_async(void* dst, const void* src, ::std::size_t size, barrier<Scope>&) {
+    ::std::memcpy(dst, src, size);
+}
+template <::std::size_t Align, thread_scope Scope>
+void memcpy_async(void* dst, const void* src, aligned_size_t<Align> size, barrier<Scope>&) {
+    ::std::memcpy(dst, src, size.value);
+}
+/// The cooperative form: the group's threads together copy `size` bytes (here the first thread of the
+/// group copies everything and the others do nothing; the group waits for it at the barrier anyway).
+template <class Group, thread_scope Scope>
+void memcpy_async(const Group& g, void* dst, const void* src, ::std::size_t size, barrier<Scope>&) {
+    if (g.thread_rank() == 0) ::std::memcpy(dst, src, size);
+}
+template <class Group, ::std::size_t Align, thread_scope Scope>
+void memcpy_async(const Group& g, void* dst, const void* src, aligned_size_t<Align> size, barrier<Scope>&) {
+    if (g.thread_rank() == 0) ::std::memcpy(dst, src, size.value);
+}
+
+}  // namespace cuda

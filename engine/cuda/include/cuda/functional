@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 xledx
+#pragma once
+// SSD2CUDA w14: cuda::maximum and cuda::minimum (libcu++), for host code.
+#include <cuda/std/functional>
+namespace cuda {
+template <class T = void> struct maximum { constexpr T operator()(const T& a, const T& b) const { return a < b ? b : a; } };
+template <> struct maximum<void> { template <class A, class B> constexpr auto operator()(const A& a, const B& b) const { return a < b ? b : a; } };
+template <class T = void> struct minimum { constexpr T operator()(const T& a, const T& b) const { return b < a ? b : a; } };
+template <> struct minimum<void> { template <class A, class B> constexpr auto operator()(const A& a, const B& b) const { return b < a ? b : a; } };
+}  // namespace cuda

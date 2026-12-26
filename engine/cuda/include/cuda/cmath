@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 xledx
+// SSD2CUDA shim for <cuda/cmath> (libcu++): the host-side helpers samples use.
+#pragma once
+namespace cuda {
+template <class T, class U> constexpr T ceil_div(T a, U b) { return (a + T(b) - 1) / T(b); }
+}

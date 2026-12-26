@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 xledx
+// SSD2CUDA shim for <cuda/atomic> (libcu++): cuda::atomic_ref<T, Scope>, cuda::std::atomic_ref with a
+// thread scope and fetch_min / fetch_max. On one computer every scope is the same, so it is ignored.
+#pragma once
+#include <cuda/std/atomic>
+namespace cuda {
+enum thread_scope { thread_scope_system = 0, thread_scope_device = 1, thread_scope_block = 2, thread_scope_thread = 3 };
+using ::cuda::std::memory_order;
+using ::cuda::std::memory_order_relaxed;
+using ::cuda::std::memory_order_consume;
+using ::cuda::std::memory_order_acquire;
+using ::cuda::std::memory_order_release;
+using ::cuda::std::memory_order_acq_rel;
+using ::cuda::std::memory_order_seq_cst;
+
+template <class T, thread_scope Scope = thread_scope_system> class atomic_ref : public ::cuda::std::atomic_ref<T> {
+public:
+    using ::cuda::std::atomic_ref<T>::atomic_ref;
+    using ::cuda::std::atomic_ref<T>::operator=;
+    T fetch_min(T v, memory_order o = memory_order_seq_cst) const { return this->update([v](T x) { return v < x ? v : x; }, o); }
+    T fetch_max(T v, memory_order o = memory_order_seq_cst) const { return this->update([v](T x) { return v > x ? v : x; }, o); }
+};
+}  // namespace cuda

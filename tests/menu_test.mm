@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 xledx
-// メニューの確かめ：本物と同じ GohanKuudaMenu.mm を試し用の場所で組み立て、並びを文字で出し、つまみと置き場所を動かす
+// Test of the menu: builds the real GohanKuudaMenu.mm for a separate folder, prints its items and moves its controls.
+// Its output is in Japanese. "ok" and "BAD" mark each check; the last line is "menu bad=0" when all of them pass.
+// Build (in the repository folder):
+//   clang++ -std=c++17 -O2 -fobjc-arc -mmacosx-version-min=14.0 -I app -I engine/cuda/runtime tests/menu_test.mm
+//     -o menu_test -framework Cocoa -framework IOKit -framework DiskArbitration
+// Run with a separate folder, so that your own settings are not touched. The place it chooses is on the internal disk:
+//   T=$PWD/dist/test; mkdir -p "$T/home/Library/Application Support/GohanKuuda" "$T/inbox" "$T/outbox"
+//   chmod 700 "$T/home/Library/Application Support/GohanKuuda"
+//   CFFIXED_USER_HOME="$T/home" ./menu_test "$T" /System/Volumes/Data
+// メニューの試験：本物と同じ GohanKuudaMenu.mm を試験用の場所で組み立て、項目を文字で表示し、操作する
 #define main app_main
 #include "GohanKuudaMenu.mm"
 #undef main
@@ -16,10 +25,12 @@ int main(int c, char** v) { @autoreleasepool {
     gRoot = [NSString stringWithUTF8String:v[1]]; [NSApplication sharedApplication]; NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
     printf("home %s\n", NSHomeDirectory().UTF8String); if (![NSHomeDirectory() hasPrefix:gRoot]) { printf("試し用の場所でない\n"); return 2; }
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults]; for (NSString* k in @[@"diskLimit", @"diskDir", @"diskSpeed", @"uiLanguage"]) [d removeObjectForKey:k];
+    ck(!englishFor(nil, @"ja-JP") && englishFor(nil, @"en-US") && englishFor(nil, @"fr-FR") && !englishFor(nil, nil) && englishFor(@"en", @"ja-JP") && !englishFor(@"ja", @"en-US"), "表示言語：選択した言語を優先し、選択がなければ Mac の設定に従う");
+    [d setObject:@"ja" forKey:@"uiLanguage"];
     [d registerDefaults:@{@"device": @"gpu", @"runLimit": @60, @"memFraction": @100, @"memLimitMiB": @0, @"diskLimit": @"off"}];
     App* a = [App new]; a.item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength]; const uint64_t G = 1ull << 30;
-    state(@"idle", 0, @""); [a buildMenu]; [a menuWillOpen:a.item.menu]; printf("--- 初めての人\n%s\n%s\n", a.diskSliderLabel.stringValue.UTF8String, a.vramLine.title.UTF8String); ck(!a.diskSlider.enabled && a.suggestItem.hidden, "置き場所を選ぶまでは動かせない");
-    state(@"idle", 34 * G, @"/System/Volumes/Data"); [d setObject:@"32768" forKey:@"diskLimit"]; [d setDouble:400e6 forKey:@"diskSpeed"]; [a menuWillOpen:a.item.menu]; [a refresh]; printf("--- いまの iMac\n"); dump(a.item.menu, 0);
+    state(@"idle", 0, @""); [a buildMenu]; [a menuWillOpen:a.item.menu]; printf("--- 初めて使用する場合\n%s\n%s\n", a.diskSliderLabel.stringValue.UTF8String, a.vramLine.title.UTF8String); ck(!a.diskSlider.enabled && a.suggestItem.hidden, "置き場所を選ぶまでは動かせない");
+    state(@"idle", 34 * G, @"/System/Volumes/Data"); [d setObject:@"32768" forKey:@"diskLimit"]; [d setDouble:400e6 forKey:@"diskSpeed"]; [a menuWillOpen:a.item.menu]; [a refresh]; printf("--- iMac と同じ量の場合\n"); dump(a.item.menu, 0);
     ck([a.vramLine.title containsString:@"33.5 G"], "合計は 1.5 と 32 で 33.5"); ck(a.diskSteps.count == 1 + 3 + 33 + 1, "つまみは 34 G で止まる");
     a.diskSlider.integerValue = a.diskSteps.count - 1; [a diskSliderMoved:a.diskSlider]; printf("%s / %s\n", a.diskSliderLabel.stringValue.UTF8String, a.vramLine.title.UTF8String); ck([settings() containsString:@"disk_limit=max\n"], "右の端は最大");
     a.diskSlider.integerValue = 0; [a diskSliderMoved:a.diskSlider]; printf("%s / %s\n", a.diskSliderLabel.stringValue.UTF8String, a.vramLine.title.UTF8String); ck([settings() containsString:@"disk_limit=off\n"], "左の端は使わない");
@@ -43,7 +54,7 @@ int main(int c, char** v) { @autoreleasepool {
     [d setObject:@"off" forKey:@"diskLimit"]; state(@"idle", 34 * G, @"/System/Volumes/Data"); ck(![bar() containsString:@"擬似"], "使わない設定なら出さない"); [d setObject:@"max" forKey:@"diskLimit"]; ck([bar() hasSuffix:@"擬似VRAM 0 / 34 G"], "最大の設定");
     [d setObject:@"en" forKey:@"uiLanguage"]; [a buildMenu]; [a menuWillOpen:a.item.menu]; [a refresh]; printf("--- 英語（上の段）\n"); for (NSMenuItem* i in a.item.menu.itemArray) if (!i.hidden && !i.separatorItem && !i.view) printf("%s\n", i.title.UTF8String); printf("%s\n", a.diskSliderLabel.stringValue.UTF8String);
     printf("--- 英語（設定）\n"); dump([a.item.menu itemWithTitle:@"Settings"].submenu, 1);
-    // v6.12: 「いまの計算を止める」
+    // v6.12: 「実行中の計算を停止」
     [d setObject:@"ja" forKey:@"uiLanguage"]; [a buildMenu];
     a.service = [NSTask new]; a.service.launchPath = @"/bin/sleep"; a.service.arguments = @[@"30"]; [a.service launch]; NSString* sj = sub(@"stop_job"); [NSFileManager.defaultManager removeItemAtPath:sj error:nil];
     state(@"idle", 34 * G, @"/System/Volumes/Data"); [a refresh]; ck(!a.stopItem.enabled, "計算がないときは止めるを選べない"); [a stopJob]; ck(![NSFileManager.defaultManager fileExistsAtPath:sj], "計算がないときは何も書かない");

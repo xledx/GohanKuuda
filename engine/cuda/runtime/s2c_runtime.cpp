@@ -252,7 +252,8 @@ bool statusIsOurs() {
 /// Async-signal-safe: only open, write, close, rename and plain loops.
 void writeFinal(const char* tail) {
     if (!gStatusPath[0] || !statusIsOurs()) return;
-    int fd = open(gFinalTemp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    unlink(gFinalTemp);   // /tmp is shared: a new file of our own, never one (or a link) that somebody else put there
+    int fd = open(gFinalTemp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return;
     bool ok = true;
     auto put = [&](const char* p, size_t n) {
@@ -2160,7 +2161,8 @@ static bool gpuBuildsWarpOps(std::string& why) {
 // (one line each: key, a tab, why). Delete the file to try them on the GPU again.
 static std::string refusedFile() {
     const char* home = std::getenv("HOME");
-    return std::string(home ? home : "/tmp") + "/Library/Caches/ssd2cuda/refused-pipelines.txt";
+    if (!home || !*home) return "/dev/null/refused-pipelines.txt";   // cannot be opened: without a home nothing is kept (/tmp is shared)
+    return std::string(home) + "/Library/Caches/ssd2cuda/refused-pipelines.txt";
 }
 static bool refusedOnDisk(const std::string& key, std::string* why) {
     std::FILE* f = std::fopen(refusedFile().c_str(), "r");

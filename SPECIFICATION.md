@@ -47,22 +47,46 @@ The converter and the programs it builds also work on their own, without the ser
 
 ### Usage
 
+After `bash build.sh`, the converter is `dist/engine/build/s2cc`. It is not installed as a command, so give its path.
+
+```text
+dist/engine/build/s2cc file.cu [more .cu / .cpp / .c] [-o program] [-Idir] [-DNAME] [-O2] [-cpu-only] [-devices=N]
+```
+
+Build one file and run it:
+
 ```bash
-s2cc file.cu [more .cu / .cpp / .c] [-o program] [-Idir] [-DNAME] [-O2] [-cpu-only] [-devices=N]
+dist/engine/build/s2cc examples/small.cu -o small
+./small
+```
+
+Run the same program on the CPU:
+
+```bash
+SSD2CUDA_DEVICE=cpu ./small
+```
+
+Several files, with a folder for headers and a macro:
+
+```text
+dist/engine/build/s2cc main.cu helper.cpp -Iinclude -DCOUNT=10 -O2 -o program
 ```
 
 | Option | Meaning |
 |---|---|
-| `-o program` | Name of the program to build |
+| `-o program` | Name of the program to build. Without it, the name of the first file without its extension, in the current folder (`small.cu` gives `small`) |
 | `-Idir` | Folder to search for included files |
-| `-DNAME`, `-DNAME=value` | Macro definition |
+| `-DNAME`, `-DNAME=value` | Macro definition. Short names can fail, see below |
 | `-O2` and so on | Passed on to the C++ compiler |
-| `-cpu-only` | Builds a CPU program without Metal |
+| `-cpu-only` | Builds a CPU program without Metal. It runs on the CPU even with `SSD2CUDA_DEVICE=gpu` |
 | `-devices=N` | 1 to 8. CPU only: shows N devices to the program. It does not make it faster |
+| `-h`, `--help` | Shows the usage |
 
 - Inputs are `.cu`, `.cpp`, `.cc`, `.cxx` and `.c`. Unknown options and other file types are refused.
 - clang is required. Other C++ compilers are refused because the results of number conversions differ.
-- The input `.cu` file is not changed. Intermediate files stay in `build/s2c/`.
+- **Known fault with `-D`:** a name that is also used inside GohanKuuda's own headers breaks the build. `-DN=10`, `-DT=10` and `-Dn=10` fail, and so do most other one-letter names and `real`. Use a longer name such as `-DCOUNT=10`, or write `#define N 10` in the `.cu` file.
+- The converter finds its headers and runtime from its own place, so do not move `s2cc` out of its folder.
+- The input `.cu` file is not changed. Intermediate files stay in `build/s2c/` next to the converter (`dist/engine/build/s2c/`).
 - If a program names a `.fatbin`, `.cubin` or `.ptx` file, a stand-in file may be written next to the input. It does not contain NVIDIA machine code.
 
 ### How CUDA is expressed in Metal
@@ -91,6 +115,7 @@ Floating point favors correctness over speed by default (Metal fast math is off)
 | Shared memory | As reported by Metal | 48 KiB |
 | Device memory | Metal's recommended working set size | Based on main memory |
 
+Programs that include `mma.h` see a compute capability of 8.0.
 These values do not stand for the model or the speed of any NVIDIA GPU.
 
 ## 3. Available functions
@@ -123,8 +148,8 @@ About the answers:
 ### For the whole program
 
 1. `SSD2CUDA_DEVICE=cpu` selects the CPU, `gpu` the GPU.
-2. If nothing is set, the GPU is used when there is a Metal GPU, otherwise the CPU.
-3. With two or more GPUs, set `SSD2CUDA_GPU` to a number or part of a name. `list` shows them.
+2. If nothing or another value is set, the GPU is used when there is a Metal GPU, otherwise the CPU.
+3. With two or more GPUs, set `SSD2CUDA_GPU` to a number or part of a name. `list` shows them. If nothing matches, a message is shown and the usual GPU is used.
 
 ### Kernels that run on the CPU even with the GPU setting
 
@@ -162,7 +187,9 @@ One request cannot be larger than the GPU's largest buffer. Large amounts have t
 
 - A writable APFS or HFS disk attached to this Mac, internal or external.
 - Network places, cloud-synced folders, read-only disks, disk images and disks of unknown type are not used.
-- The chosen disk is remembered by its unique ID as well as its name. Another disk with the same name is not written to.
+- When a program runs on its own, an internal disk is used only with `SSD2CUDA_DISK_ALLOW_INTERNAL=1`.
+- The chosen disk is remembered by its unique ID as well as its place. Another disk with the same name is not written to.
+- The record is `~/Library/Application Support/GohanKuuda/disk_selection`. If there is none yet, a program that runs on its own records the disk it uses first.
 
 ### Safe maximum
 
@@ -187,11 +214,11 @@ When the disk itself cannot be used (all rows except `low-space`), small request
 | State | Reason |
 |---|---|
 | `missing` | The folder or the disk is not found |
-| `changed` | A different disk from the one chosen, or it was reconnected |
+| `changed` | A different disk from the one recorded, or it was reconnected during the run |
 | `read-only` | It cannot be written to |
-| `unknown` | Unknown disk type, invalid setting, or a size beyond the limit |
+| `unknown` | Unknown disk type, a cloud-synced or network place, an internal disk that is not allowed, an invalid setting, or a size beyond the limit |
 | `low-space` | Over the chosen amount, or it would use the room to keep |
-| `io-error` | Reading or writing failed |
+| `io-error` | Creating, reserving, reading or writing the work file failed. Later requests in the same run are refused too |
 
 If reading or writing fails during a computation, for example because the disk was unplugged, `exit=fault` is written to the status file and the program ends. The answers of that computation cannot be used.
 
@@ -201,7 +228,8 @@ If reading or writing fails during a computation, for example because the disk w
 gohankuuda_resident ROOT ENGINE
 ```
 
-`ROOT` holds the inbox and results, `ENGINE` the converter.
+`ROOT` holds the inbox and results, `ENGINE` the converter (its `build/s2cc`). After `bash build.sh` they are `dist` and `dist/engine`.
+Usually the menu starts the service. The memory probe has to be in `ROOT`; without it the GPU amounts are shown as 0.
 
 ### Folders and files
 
@@ -221,8 +249,9 @@ A result folder holds `build.log` (build log), `run.log` (program output), `resu
 
 - One job at a time, in order of name.
 - Names ending in `.cpu.cu` or `.cpu` run on the CPU, `.gpu.cu` or `.gpu` on the GPU, others as set.
+- From a folder, the `.cu` and `.cpp` files directly in it are built together into one program. Files in folders below it and `.cc`, `.cxx` and `.c` files are not built, but headers can be included from there.
 - Files changed less than 3 seconds ago are taken as still being copied and wait.
-- Names starting with a dot are ignored.
+- Names starting with a dot, and single files other than `.cu`, are ignored and stay in the inbox.
 - Accepted files move from the inbox to the result folder.
 
 ### Time and order
@@ -242,6 +271,9 @@ cap    = the smaller of usable and the room on the disk
 budget = the smaller of the chosen amount and the cap
 ```
 
+- The room on the disk is its free space minus the room to keep (the larger of 10 GiB and 1/10 of the disk, but at most 20 GiB). It is taken from the disk macOS swaps to and, if one is chosen, the disk for pseudo VRAM. The smaller one counts.
+- Free memory counts what macOS reports as free or inactive.
+
 - When the cap is below 256 MiB, the service waits up to 10 minutes and does not run the job if that is still too little.
 - During a job, the memory used by the program and by any programs it starts is checked about 20 times a second. Over the budget, the job is stopped.
 - Memory that grows all at once between checks can exceed the budget for a short time until the job stops.
@@ -254,9 +286,11 @@ budget = the smaller of the chosen amount and the cap
 | `device` | `gpu`, `cpu` | Where jobs normally run |
 | `run_limit` | 1 to 86400 | Run limit in seconds |
 | `mem_limit_mib` | 0 or MiB | Main memory budget. 0 is automatic |
-| `mem_fraction` | 10 to 100 | Older form of the budget, in percent |
+| `mem_fraction` | 10 to 100 | Older form of the budget, in percent. Used only when `mem_limit_mib` is missing |
 | `disk_limit` | `off`, MiB, `max` | Amount of pseudo VRAM |
 | `disk_dir` | Folder | Place of pseudo VRAM |
+
+Without a settings file, jobs run on the GPU for up to 60 seconds, the main memory budget is automatic and pseudo VRAM is off.
 
 ### Live guard for a running job
 
@@ -284,7 +318,7 @@ Written to `verdict` in `result.txt`.
 |---|---|
 | `finished (exit 0)` | Ran to the end. It does not mean the answer is right |
 | `build failed (…)` | The build failed |
-| `run ended with exit N` | The program ended with an error code |
+| `run ended with exit N` | The program ended with code N. 128 or more usually means it was ended by a signal, for example a crash (128 + the signal's number) |
 | `run ended with over the time limit` | Over the run limit |
 | `run ended with over the memory budget` | Over the memory budget |
 | `run ended with over the pseudo VRAM limit` | Over the amount of pseudo VRAM |
@@ -325,23 +359,25 @@ A service started from the menu ends with the menu. A second one does not run in
 
 ## 8. Environment variables
 
-For running programs on their own. The service sets them for its jobs.
+For running programs on their own. For its jobs, the service sets the device, the status file and pseudo VRAM.
 
 | Name | Default | Meaning |
 |---|---|---|
 | `SSD2CUDA_DEVICE` | automatic | `gpu` or `cpu` |
 | `SSD2CUDA_GPU` | automatic | GPU number, part of its name, or `list` |
-| `SSD2CUDA_REPORT_DEVICE` | none | `1` shows the device used |
+| `SSD2CUDA_REPORT_DEVICE` | none | `1` shows the name of the GPU used. Nothing is shown on the CPU |
+| `SSD2CUDA_CPU_THREADS` | automatic | Number of threads for computing on the CPU |
 | `SSD2CUDA_NO_CPU_FALLBACK` | none | `1` does not fall back to the CPU |
 | `SSD2CUDA_FAST_MATH` | none | `1` uses Metal fast math. Answers can change |
 | `SSD2CUDA_COMPILE_LIMIT` | 30 from the service, otherwise 0 | Seconds to wait for GPU compilation. 0 is no limit |
-| `SSD2CUDA_STATUS` | none | Path of the status file |
-| `S2C_LOOP_LIMIT` | 16777216 | Limit for loops that may never end. 0 is no limit |
+| `SSD2CUDA_STATUS` | `/tmp/ssd2cuda.status` | Path of the status file |
+| `S2C_LOOP_LIMIT` | 16777216 | Limit for loops that may never end. When it is set, it also applies to loops with a fixed count. 0 is practically no limit |
 | `SSD2CUDA_DISK` | none | Folder of pseudo VRAM |
 | `SSD2CUDA_DISK_MIN` | 268435456 (256 MiB) | Smallest request placed in pseudo VRAM |
 | `SSD2CUDA_DISK_RESERVE` | 10737418240 (10 GiB) | Free space to keep on the disk |
 | `SSD2CUDA_DISK_CAP` | none | Limit for all pseudo VRAM together |
 | `SSD2CUDA_DISK_ALLOW_INTERNAL` | none | `1` allows an internal disk |
+| `CXX` | `clang++` | The C++ compiler. It has to be clang |
 | `S2CC_VERBOSE` | none | `1` shows the commands the converter runs |
 
 `SSD2CUDA` was the name during development.
@@ -365,6 +401,10 @@ For running programs on their own. The service sets them for its jobs.
 - OptiX, cuDNN, TensorRT and other parts not listed here
 - Making a disk as fast as real VRAM
 
+**Known faults**
+
+- `-D` with a short name such as `N`, `T` or `n` breaks the build (chapter 2)
+
 **Results so far (December 2026, the author's development version)**
 
 | Test | Result |
@@ -382,6 +422,7 @@ The machines were an iMac (21.5-inch, 2015, Intel Iris Pro 6200, macOS 15.8.2 (2
 - The 169 samples with the exact version in this repository
 - Stopping a job while it computes on the GPU
 - Every use and every value of the functions listed above
+- Every combination of the options and environment variables
 
 Do not use it for business, medical, safety, financial or other purposes where mistakes matter.
 

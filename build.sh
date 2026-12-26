@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 xledx
 # Builds everything into dist/. Needs macOS 14 or later and Apple's command line tools.
 set -eu
 cd "$(dirname "$0")"; R=$PWD/dist; mkdir -p "$R/engine/build" "$R/GohanKuuda.app/Contents/MacOS" "$R/GohanKuuda.app/Contents/Resources" "$R/inbox" "$R/outbox" "$R/work"

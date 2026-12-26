@@ -1,10 +1,10 @@
 # 謝辞
 
-GohanKuuda は、CUDA 形式で書かれた計算を Mac で実行するための、研究用ソフトウェアです。すべての部分が未完成です。
+GohanKuuda は、CUDA 形式で書かれた計算を Mac で実行するための、研究用ソフトウェアです。全ての部分が未完成です。
 多くの研究者と開発者が公開してくださった成果のおかげで作成できました。心より感謝いたします。
 
 GohanKuuda は独立した実験用ソフトウェアであり、NVIDIA が作成または承認したものではありません。
-以下に挙げた方々や団体が、GohanKuuda を推奨しているという意味でもありません。誤りがあれば、その責任はすべて作者にあります。
+以下に挙げた方々や団体が、GohanKuuda を推奨しているという意味でもありません。誤りがあれば、その責任は全て作者にあります。
 
 ## プログラムで使用している手法の論文
 
@@ -31,7 +31,7 @@ GohanKuuda は独立した実験用ソフトウェアであり、NVIDIA が作�
 - Mary H. Payne, Robert N. Hanek (1983). *Radian reduction for trigonometric functions*. ACM SIGNUM Newsletter 18(1), 19–24. <https://doi.org/10.1145/1057600.1057602>  
   用途：大きな角度に対する三角関数
 - Ahmed ElTantawy, Tor M. Aamodt (2016). *MIMD synchronization on SIMT architectures*. MICRO 2016. <https://doi.org/10.1109/MICRO.2016.7783714>  
-  用途：GPU 内の同期で停止しないようにする手法
+  用途：GPU 上でスレッドが互いを待ち続けて停止する状態（デッドロック）の回避
 
 David Stafford 氏が公開した、数値を攪拌するための定数（Mix13）も使用しています。
 
@@ -68,7 +68,7 @@ David Stafford 氏が公開した、数値を攪拌するための定数（Mix13
 
 - **metal-cpp**（Apple）：C++ から Metal を使用するためのライブラリーです。
 - **fdlibm**（Sun Microsystems）と **FreeBSD の数学ライブラリー**：倍精度の数学関数は、この手順を基にしています。
-- **musl**：数値の桁を操作する計算手順を参考にしました。
+- **musl**：2 のべき乗を掛ける計算の手順を使用しています。
 - **NVIDIA の公開文書と cuda-samples**：関数の仕様を調べ、結果を確認するために使用しました。
 - **OpenCore Legacy Patcher の開発者の方々**：サポートが終了した iMac で新しい macOS を動かし、試験することができました。このソフトウェアは GohanKuuda に含まれていません。
 

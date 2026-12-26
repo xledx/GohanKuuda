@@ -2,7 +2,7 @@
 
 [日本語](SPECIFICATION.ja.md)
 
-- Covers: menu v6.13 (version of 26 December 2026)
+- Covers: menu v6.14 (version of 26 December 2026)
 - State: **experimental and for research. Every part is unfinished, including pseudo VRAM.** This specification can change without notice.
 - Purpose: experiments and research on running CUDA-style computations on the GPU of an Intel iMac.
 - GohanKuuda is not NVIDIA CUDA. It is not affiliated with, approved by or endorsed by NVIDIA.
@@ -42,6 +42,8 @@ Menu ── settings ──> Service ──> Converter ──> Built program ─
 ```
 
 The converter and the programs it builds also work on their own, without the service and the menu.
+
+Comments in the source contain the author's work notes: numbers such as `w14` or `v25`, the names of the test machines, and the names of tests and folders that are not in this repository. They are not needed to use the program. Some comments are in Japanese.
 
 ## 2. Converter
 
@@ -85,7 +87,7 @@ dist/engine/build/s2cc main.cu helper.cpp -Iinclude -DCOUNT=10 -O2 -o program
 - Inputs are `.cu`, `.cpp`, `.cc`, `.cxx` and `.c`. Unknown options and other file types are refused.
 - clang is required. Other C++ compilers are refused because the results of number conversions differ.
 - Short names such as `-DN=10` work. A name that GohanKuuda's own headers use is defined after those headers, so it does not change them. This does not apply to `.c` files, where all names are defined first.
-- **Known fault with `#define`:** in a `.cu` file, write `#define N 10` after the `#include` lines. Before them, it breaks the build with some headers (`cufft.h`, `cooperative_groups.h` and `mma.h` were found to fail with `N`).
+- **Known issue with `#define`:** in a `.cu` file, write `#define N 10` after the `#include` lines. Before them, it breaks the build with some headers (`cufft.h`, `cooperative_groups.h` and `mma.h` were found to fail with `N`).
 - The converter finds its headers and runtime from its own place, so do not move `s2cc` out of its folder.
 - The input `.cu` file is not changed. Intermediate files stay in `build/s2c/` next to the converter (`dist/engine/build/s2c/`).
 - If a program names a `.fatbin`, `.cubin` or `.ptx` file, a stand-in file may be written next to the input. It does not contain NVIDIA machine code.
@@ -121,7 +123,7 @@ These values do not stand for the model or the speed of any NVIDIA GPU.
 
 ## 3. Available functions
 
-That a name exists does not mean that every use of it gives the same answer as CUDA. Functions that are missing stop the build.
+That a name exists does not mean that every use of it gives the same result as CUDA. Functions that are missing stop the build.
 
 | Kind | Range | Runs on |
 |---|---|---|
@@ -135,12 +137,12 @@ That a name exists does not mean that every use of it gives the same answer as C
 | CUB | BlockReduce in kernels (sum, max, min). Device-wide Transform, Find, SegmentedScan | BlockReduce on the GPU, device-wide ones on the CPU |
 | NVRTC, nvJitLink | Building at run time by converting the original source on the spot | Depends on the converted code |
 | OpenGL interop | Buffers only, by copying. No image textures | — |
-| Matrix parts (`mma.h`), CUDA Tile | In part | CUDA Tile on the CPU only |
+| Matrix operations (`mma.h`), CUDA Tile | In part | CUDA Tile on the CPU only |
 
-About the answers:
+About the results:
 
 - **Random numbers:** all pseudorandom generator types of cuRAND use XORWOW. The same seed does not give the same sequence as NVIDIA cuRAND.
-- **Matrices and FFTs:** answers are close but not always equal to NVIDIA's down to the last digit.
+- **Matrices and FFTs:** results are close to NVIDIA's but not always equal down to the last digit.
 - **NVRTC:** real PTX and machine code are neither produced nor loaded.
 - **Sharing memory between devices or processes:** CPU setting only. It is refused with the GPU setting.
 
@@ -187,9 +189,9 @@ One request cannot be larger than the GPU's largest buffer. Large amounts have t
 ### Where it can be placed
 
 - A writable APFS or HFS disk attached to this Mac, internal or external.
-- Network places, cloud-synced folders, read-only disks, disk images and disks of unknown type are not used.
+- Network locations, cloud-synced folders, read-only disks, disk images and disks of unknown type are not used.
 - When a program runs on its own, an internal disk is used only with `SSD2CUDA_DISK_ALLOW_INTERNAL=1`.
-- The chosen disk is remembered by its unique ID as well as its place. Another disk with the same name is not written to.
+- The chosen disk is remembered by its unique ID as well as its location. Another disk with the same name is not written to.
 - The record is `~/Library/Application Support/GohanKuuda/disk_selection`. If there is none yet, a program that runs on its own records the disk it uses first.
 
 ### Safe maximum
@@ -209,7 +211,7 @@ Example: on a Mac with 16 GiB of main memory, the maximum is at most 64 GiB and 
 
 ### When it refuses
 
-In these cases no memory is given and `cudaErrorMemoryAllocation` is returned. It never moves to another place silently.
+In these cases no memory is given and `cudaErrorMemoryAllocation` is returned. It never moves to another location silently.
 When the disk itself cannot be used (all rows except `low-space`), small requests outside pseudo VRAM are refused too.
 
 | State | Reason |
@@ -217,11 +219,11 @@ When the disk itself cannot be used (all rows except `low-space`), small request
 | `missing` | The folder or the disk is not found |
 | `changed` | A different disk from the one recorded, or it was reconnected during the run |
 | `read-only` | It cannot be written to |
-| `unknown` | Unknown disk type, a cloud-synced or network place, an internal disk that is not allowed, an invalid setting, or a size beyond the limit |
+| `unknown` | Unknown disk type, a cloud-synced folder or network location, an internal disk that is not allowed, an invalid setting, or a size beyond the limit |
 | `low-space` | Over the chosen amount, or it would use the room to keep |
 | `io-error` | Creating, reserving, reading or writing the work file failed. Later requests in the same run are refused too |
 
-If reading or writing fails during a computation, for example because the disk was unplugged, `exit=fault` is written to the status file and the program ends. The answers of that computation cannot be used.
+If reading or writing fails during a computation, for example because the disk was unplugged, `exit=fault` is written to the status file and the program ends. Do not use the results of that computation.
 
 ## 6. Resident service
 
@@ -255,7 +257,7 @@ A result folder holds `build.log` (build log), `run.log` (program output), `resu
 - Names starting with a dot, and single files other than `.cu`, are ignored and stay in the inbox.
 - Accepted files move from the inbox to the result folder.
 
-### Time and order
+### Time and priority
 
 | Item | Value |
 |---|---|
@@ -274,7 +276,6 @@ budget = the smaller of the chosen amount and the cap
 
 - The room on the disk is its free space minus the room to keep (the larger of 10 GiB and 1/10 of the disk, but at most 20 GiB). It is taken from the disk macOS swaps to and, if one is chosen, the disk for pseudo VRAM. The smaller one counts.
 - Free memory counts what macOS reports as free or inactive.
-
 - When the cap is below 256 MiB, the service waits up to 10 minutes and does not run the job if that is still too little.
 - During a job, the memory used by the program and by any programs it starts is checked about 20 times a second. Over the budget, the job is stopped.
 - Memory that grows all at once between checks can exceed the budget for a short time until the job stops.
@@ -289,7 +290,7 @@ budget = the smaller of the chosen amount and the cap
 | `mem_limit_mib` | 0 or MiB | Main memory budget. 0 is automatic |
 | `mem_fraction` | 10 to 100 | Older form of the budget, in percent. Used only when `mem_limit_mib` is missing |
 | `disk_limit` | `off`, MiB, `max` | Amount of pseudo VRAM |
-| `disk_dir` | Folder | Place of pseudo VRAM |
+| `disk_dir` | Folder | Location of pseudo VRAM |
 
 Without a settings file, jobs run on the GPU for up to 60 seconds, the main memory budget is automatic and pseudo VRAM is off.
 
@@ -302,11 +303,11 @@ Limits set in the menu also apply to the job that is running.
 | Run limit | Applies when made shorter or longer. Stops the job if already exceeded |
 | Main memory budget | Stops the job if set below what it uses. Can be raised up to the cap at its start |
 | Pseudo VRAM amount | Stops the job if set below what it uses, or turned off. A larger amount applies from the next job |
-| Device, place of pseudo VRAM | From the next job |
+| Device, location of pseudo VRAM | From the next job |
 
 - A new value counts after it has stayed the same for 2 seconds. Small values passed while dragging a slider do not stop the job.
 - If the settings file cannot be read, the previous values stay in force.
-- "Stop this computation" in the menu works while a job is waiting, building or running. The job's name is written to `stop_job`, and only that job is stopped.
+- "Stop the running job" in the menu works while a job is waiting, building or running. The job's name is written to `stop_job`, and only that job is stopped.
 - To stop, the program is asked to end, and is killed after about 1 second. For the run limit and when the service quits, it is about 5 seconds.
 - **Work already handed to the GPU cannot be taken back.** The GPU stays busy until the running kernel ends. Stopping a job was tested on the CPU only, not on the GPU.
 - Changed values, and the values when a job was stopped, are kept in `result.txt`.
@@ -317,7 +318,7 @@ Written to `verdict` in `result.txt`.
 
 | Text | Meaning |
 |---|---|
-| `finished (exit 0)` | Ran to the end. It does not mean the answer is right |
+| `finished (exit 0)` | Ran to the end. It does not mean the result is correct |
 | `build failed (…)` | The build failed |
 | `run ended with exit N` | The program ended with code N. 128 or more usually means it was ended by a signal, for example a crash (128 + the signal's number) |
 | `run ended with over the time limit` | Over the run limit |
@@ -344,19 +345,20 @@ A service started from the menu ends with the menu. A second one does not run in
 
 | Group | What it does |
 |---|---|
-| Compute | Choose a file and run it, stop the current computation, see the last result |
-| VRAM and pseudo VRAM (experimental) | Amount sliders, place, suggested amount |
+| Compute | Choose a file and run it, stop the running job, open the last result |
+| VRAM and pseudo VRAM (experimental) | Amount slider, location, suggested amount |
 | Details | Use of GPU, memory and disk |
-| Records and folders | Opens the inbox, results and logs |
+| Logs and folders | Opens the inbox, results and logs |
 | Settings | Start at login, run limit (60 seconds, 5 minutes, 10 minutes), language (Japanese, English), advanced |
 | Troubleshooting | Check the files, rebuild status and settings, show the version |
 
 - Pause (stop taking jobs) and Quit are at the bottom.
 - The menu bar shows the used and the chosen amount of pseudo VRAM.
 - The file check compares files with their fingerprints (SHA-256) from the build.
-- The place of pseudo VRAM cannot be changed during a job.
-- When a place is chosen, its write speed is measured with up to 128 MiB for about 2 seconds.
+- The location of pseudo VRAM cannot be changed during a job.
+- When a location is chosen, its write speed is measured with up to 128 MiB for about 2 seconds.
 - Pseudo VRAM is off at first.
+- Until a language is chosen, the menu is in Japanese on a Mac set to Japanese and in English otherwise.
 
 ## 8. Environment variables
 
@@ -369,7 +371,7 @@ For running programs on their own. For its jobs, the service sets the device, th
 | `SSD2CUDA_REPORT_DEVICE` | none | `1` shows the name of the GPU used. Nothing is shown on the CPU |
 | `SSD2CUDA_CPU_THREADS` | automatic | Number of threads for computing on the CPU |
 | `SSD2CUDA_NO_CPU_FALLBACK` | none | `1` does not fall back to the CPU |
-| `SSD2CUDA_FAST_MATH` | none | `1` uses Metal fast math. Answers can change |
+| `SSD2CUDA_FAST_MATH` | none | `1` uses Metal fast math. Results can change |
 | `SSD2CUDA_COMPILE_LIMIT` | 30 from the service, otherwise 0 | Seconds to wait for GPU compilation. 0 is no limit |
 | `SSD2CUDA_STATUS` | `/tmp/ssd2cuda.status` | Path of the status file |
 | `S2C_LOOP_LIMIT` | 16777216 | Limit for loops that may never end. When it is set, it also applies to loops with a fixed count. 0 is practically no limit |
@@ -398,11 +400,11 @@ For running programs on their own. For its jobs, the service sets the device, th
 
 - Running NVIDIA GPU machine code, or CUDA programs that are already compiled
 - Using the GPU on Windows or Linux
-- Making other apps or games see an NVIDIA GPU
-- OptiX, cuDNN, TensorRT and other parts not listed here
+- Making other apps or games believe there is an NVIDIA GPU
+- OptiX, cuDNN, TensorRT and other libraries not listed here
 - Making a disk as fast as real VRAM
 
-**Known faults**
+**Known issues**
 
 - `#define` of a short name such as `N` before the `#include` lines can break the build (chapter 2)
 

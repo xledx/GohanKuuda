@@ -3,3 +3,7 @@ dist/
 *.o
 *.air
 *.metallib
+/small
+/menu_test
+/gallery
+/pseudo_vram_32g

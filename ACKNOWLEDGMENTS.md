@@ -8,6 +8,8 @@ that the people and organizations below endorse it. Any mistakes are the author'
 
 ## Papers whose methods are used in the code
 
+We thank the authors of these papers.
+
 - George Marsaglia (2003). *Xorshift RNGs*. Journal of Statistical Software 8(14). <https://doi.org/10.18637/jss.v008.i14>  
   Used for: XORWOW random numbers
 - G. E. P. Box, Mervin E. Muller (1958). *A Note on the Generation of Random Normal Deviates*. Annals of Mathematical Statistics 29(2), 610–611. <https://doi.org/10.1214/aoms/1177706645>  

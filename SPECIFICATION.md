@@ -76,7 +76,7 @@ dist/engine/build/s2cc main.cu helper.cpp -Iinclude -DCOUNT=10 -O2 -o program
 |---|---|
 | `-o program` | Name of the program to build. Without it, the name of the first file without its extension, in the current folder (`small.cu` gives `small`) |
 | `-Idir` | Folder to search for included files |
-| `-DNAME`, `-DNAME=value` | Macro definition. Short names can fail, see below |
+| `-DNAME`, `-DNAME=value` | Macro definition |
 | `-O2` and so on | Passed on to the C++ compiler |
 | `-cpu-only` | Builds a CPU program without Metal. It runs on the CPU even with `SSD2CUDA_DEVICE=gpu` |
 | `-devices=N` | 1 to 8. CPU only: shows N devices to the program. It does not make it faster |
@@ -84,7 +84,8 @@ dist/engine/build/s2cc main.cu helper.cpp -Iinclude -DCOUNT=10 -O2 -o program
 
 - Inputs are `.cu`, `.cpp`, `.cc`, `.cxx` and `.c`. Unknown options and other file types are refused.
 - clang is required. Other C++ compilers are refused because the results of number conversions differ.
-- **Known fault with `-D`:** a name that is also used inside GohanKuuda's own headers breaks the build. `-DN=10`, `-DT=10` and `-Dn=10` fail, and so do most other one-letter names and `real`. Use a longer name such as `-DCOUNT=10`, or write `#define N 10` in the `.cu` file.
+- Short names such as `-DN=10` work. A name that GohanKuuda's own headers use is defined after those headers, so it does not change them. This does not apply to `.c` files, where all names are defined first.
+- **Known fault with `#define`:** in a `.cu` file, write `#define N 10` after the `#include` lines. Before them, it breaks the build with some headers (`cufft.h`, `cooperative_groups.h` and `mma.h` were found to fail with `N`).
 - The converter finds its headers and runtime from its own place, so do not move `s2cc` out of its folder.
 - The input `.cu` file is not changed. Intermediate files stay in `build/s2c/` next to the converter (`dist/engine/build/s2c/`).
 - If a program names a `.fatbin`, `.cubin` or `.ptx` file, a stand-in file may be written next to the input. It does not contain NVIDIA machine code.
@@ -403,7 +404,7 @@ For running programs on their own. For its jobs, the service sets the device, th
 
 **Known faults**
 
-- `-D` with a short name such as `N`, `T` or `n` breaks the build (chapter 2)
+- `#define` of a short name such as `N` before the `#include` lines can break the build (chapter 2)
 
 **Results so far (December 2026, the author's development version)**
 

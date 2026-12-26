@@ -1,0 +1,7 @@
+#!/bin/bash
+# w20n: stands in for NVIDIA's tileiras (Tile IR -> cubin). On s2c both are the same module text (s2c_rtc.h), so it is copied.
+in=""; out=""
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift;; -*) ;; *) in=$1;; esac; shift; done
+[ -n "$in" ] && [ -n "$out" ] || { echo "usage: tileiras [-arch=...] in.bc -o out.cubin" >&2; exit 1; }
+[ "$(head -c 15 "$in")" = "// s2c-module 1" ] || { echo "tileiras: $in was not made by s2c's nvrtc" >&2; exit 1; }
+cp "$in" "$out"

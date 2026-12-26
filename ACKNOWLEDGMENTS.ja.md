@@ -1,43 +1,43 @@
 # 謝辞
 
-GohanKuuda は、CUDA の形で書かれた計算を Mac で動かすための、研究用のソフトです。すべての部分が未完成です。
-多くの研究者と開発者が、成果を公開してくださったおかげで作ることができました。心より感謝いたします。
+GohanKuuda は、CUDA 形式で書かれた計算を Mac で実行するための、研究用ソフトウェアです。すべての部分が未完成です。
+多くの研究者と開発者が公開してくださった成果のおかげで作成できました。心より感謝いたします。
 
-GohanKuuda は独立した実験用のソフトで、NVIDIA が作ったもの、認めたものではありません。
-下に挙げた方々や団体が、GohanKuuda を推薦しているという意味でもありません。誤りがあれば、その責任はすべて作者にあります。
+GohanKuuda は独立した実験用ソフトウェアであり、NVIDIA が作成または承認したものではありません。
+以下に挙げた方々や団体が、GohanKuuda を推奨しているという意味でもありません。誤りがあれば、その責任はすべて作者にあります。
 
-## プログラムの中で使っている方法の論文
+## プログラムで使用している手法の論文
 
 次の論文の著者の皆さまに感謝いたします。
 
 - George Marsaglia (2003). *Xorshift RNGs*. Journal of Statistical Software 8(14). <https://doi.org/10.18637/jss.v008.i14>  
-  使い道：乱数（XORWOW）
+  用途：乱数（XORWOW）
 - G. E. P. Box, Mervin E. Muller (1958). *A Note on the Generation of Random Normal Deviates*. Annals of Mathematical Statistics 29(2), 610–611. <https://doi.org/10.1214/aoms/1177706645>  
-  使い道：正規分布の乱数
+  用途：正規分布の乱数
 - Guy L. Steele Jr., Doug Lea, Christine H. Flood (2014). *Fast splittable pseudorandom number generators*. OOPSLA 2014, 453–472. <https://doi.org/10.1145/2660193.2660195>  
-  使い道：乱数の種のかきまぜ（SplitMix64）
+  用途：乱数シードの攪拌（SplitMix64）
 - John K. Salmon, Mark A. Moraes, Ron O. Dror, David E. Shaw (2011). *Parallel random numbers: as easy as 1, 2, 3*. SC '11. <https://doi.org/10.1145/2063384.2063405>  
-  使い道：乱数（Philox）
+  用途：乱数（Philox）
 - Melissa E. O'Neill (2014). *PCG: A Family of Simple Fast Space-Efficient Statistically Good Algorithms for Random Number Generation*. Harvey Mudd College, HMC-CS-2014-0905. <https://www.pcg-random.org/paper.html>  
-  使い道：乱数（PCG64）
+  用途：乱数（PCG64）
 - Stephen Joe, Frances Y. Kuo (2008). *Constructing Sobol Sequences with Better Two-Dimensional Projections*. SIAM Journal on Scientific Computing 30(5), 2635–2654. <https://doi.org/10.1137/070709359>  
-  使い道：ソボル列と、その方向の数の表
+  用途：Sobol 列と、その方向数の表
 - Naga K. Govindaraju, Brandon Lloyd, Yuri Dotsenko, Burton Smith, John Manferdelli (2008). *High performance discrete Fourier transforms on graphics processors*. SC 2008. <https://doi.org/10.1109/SC.2008.5213922>  
-  使い道：GPU でのフーリエ変換（Stockham の形）
+  用途：GPU でのフーリエ変換（Stockham 形式）
 - Leo I. Bluestein (1970). *A linear filtering approach to the computation of discrete Fourier transform*. IEEE Transactions on Audio and Electroacoustics 18(4), 451–455. <https://doi.org/10.1109/TAU.1970.1162132>  
-  使い道：2 のべき乗でない長さのフーリエ変換
+  用途：長さが 2 のべき乗ではないフーリエ変換
 - Michael J. Wichura (1988). *Algorithm AS 241: The Percentage Points of the Normal Distribution*. Applied Statistics 37(3), 477. <https://doi.org/10.2307/2347330>  
-  使い道：誤差関数の逆関数
+  用途：誤差関数の逆関数
 - Mary H. Payne, Robert N. Hanek (1983). *Radian reduction for trigonometric functions*. ACM SIGNUM Newsletter 18(1), 19–24. <https://doi.org/10.1145/1057600.1057602>  
-  使い道：大きな角度の三角関数
+  用途：大きな角度に対する三角関数
 - Ahmed ElTantawy, Tor M. Aamodt (2016). *MIMD synchronization on SIMT architectures*. MICRO 2016. <https://doi.org/10.1109/MICRO.2016.7783714>  
-  使い道：GPU の中の待ち合わせで止まらない工夫
+  用途：GPU 内の同期で停止しないようにする手法
 
-David Stafford 氏が公開した、数をかきまぜるための定数（Mix13）も使っています。
+David Stafford 氏が公開した、数値を攪拌するための定数（Mix13）も使用しています。
 
-## 設計や確かめ方の参考にした論文
+## 設計と検証方法の参考にした論文
 
-プログラムにそのまま入れたものではありませんが、考え方を学ばせていただきました。
+プログラムに直接組み込んだものではありませんが、考え方を参考にしました。
 
 - John A. Stratton, Sam S. Stone, Wen-mei W. Hwu (2008). *MCUDA: An Efficient Implementation of CUDA Kernels for Multi-core CPUs*. LCPC 2008, 16–30. <https://doi.org/10.1007/978-3-540-89740-8_2>
 - Ruobing Han, Jaewon Lee, Jaewoong Sim, Hyesoon Kim (2021). *COX: CUDA on X86 by Exposing Warp-Level Functions to CPUs*. arXiv. <https://arxiv.org/abs/2112.10034>
@@ -54,29 +54,29 @@ David Stafford 氏が公開した、数をかきまぜるための定数（Mix13
 - Takeshi Ogita, Siegfried M. Rump, Shin'ichi Oishi (2005). *Accurate Sum and Dot Product*. SIAM Journal on Scientific Computing 26(6), 1955–1988. <https://doi.org/10.1137/030601818>
 - Radford M. Neal (2015). *Fast exact summation using small and large superaccumulators*. arXiv. <https://arxiv.org/abs/1505.05571>
 
-## 見本の絵と映像のもとになった研究
+## サンプル画像と映像の基になった研究
 
 - P. Gray, S. K. Scott (1984). *Autocatalytic reactions in the isothermal, continuous stirred tank reactor*. Chemical Engineering Science 39(6), 1087–1097. <https://doi.org/10.1016/0009-2509(84)87017-7>  
-  反応と広がりの模様の式
+  反応拡散の模様の式
 - John E. Pearson (1993). *Complex Patterns in a Simple System*. Science 261(5118), 189–192. <https://doi.org/10.1126/science.261.5118.189>  
-  その式から、いろいろな模様が生まれることを示した研究
+  その式から多様な模様が生まれることを示した研究
 - Alar Toomre, Juri Toomre (1972). *Galactic Bridges and Tails*. The Astrophysical Journal 178, 623. <https://doi.org/10.1086/151823>  
-  二つの銀河の中心の力だけで星を動かし、すれちがいを調べた先行の研究
-- Gaston Julia の、ジュリア集合のもとになった研究
+  二つの銀河の中心の引力だけで星を動かし、銀河のすれ違いを調べた先行研究
+- Gaston Julia の、ジュリア集合の基になった研究
 
-## 使っているソフトと資料
+## 使用しているソフトウェアと資料
 
-- **metal-cpp**（Apple）：C++ から Metal を使うための部品です。
-- **fdlibm**（Sun Microsystems）と **FreeBSD の数学ライブラリー**：倍精度の数学関数は、この手順をもとにしています。
-- **musl**：数の桁を動かす計算の手順を参考にしました。
-- **NVIDIA の公開の説明書と cuda-samples**：関数の決まりを知り、答えを確かめるために使いました。
-- **OpenCore Legacy Patcher を作る方々**：対応の終わった iMac で新しい macOS を動かし、試すことができました。このソフトは GohanKuuda には入っていません。
+- **metal-cpp**（Apple）：C++ から Metal を使用するためのライブラリーです。
+- **fdlibm**（Sun Microsystems）と **FreeBSD の数学ライブラリー**：倍精度の数学関数は、この手順を基にしています。
+- **musl**：数値の桁を操作する計算手順を参考にしました。
+- **NVIDIA の公開文書と cuda-samples**：関数の仕様を調べ、結果を確認するために使用しました。
+- **OpenCore Legacy Patcher の開発者の方々**：サポートが終了した iMac で新しい macOS を動かし、試験することができました。このソフトウェアは GohanKuuda に含まれていません。
 
-それぞれの使用の条件は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。
+それぞれの使用条件は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) に記載しています。
 
 ## 引用のお願い
 
-GohanKuuda を研究で使うときは、もとになった上の論文も、あわせて引用してください。
-載せ忘れや誤りに気づいた方は、Issue で知らせてください。すぐに直します。
+GohanKuuda を研究で使用する場合は、基になった上記の論文も併せて引用してください。
+記載漏れや誤りにお気付きの場合は、Issue でお知らせください。速やかに修正します。
 
 xledx

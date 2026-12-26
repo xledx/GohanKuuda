@@ -2,7 +2,7 @@
 
 [日本語](SPECIFICATION.ja.md)
 
-- Covers: menu v6.12 (version of 26 December 2026)
+- Covers: menu v6.13 (version of 26 December 2026)
 - State: **experimental and for research. Every part is unfinished, including pseudo VRAM.** This specification can change without notice.
 - Purpose: experiments and research on running CUDA-style computations on the GPU of an Intel iMac.
 - GohanKuuda is not NVIDIA CUDA. It is not affiliated with, approved by or endorsed by NVIDIA.

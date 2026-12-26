@@ -28,13 +28,30 @@ All were computed from [examples/gallery.cu](examples/gallery.cu) on the built-i
 For the video, all 450 frames (3.7 GB) were kept in pseudo VRAM; this GPU has at most 1.5 GB of VRAM.
 The video plays at normal playback speed, not at the speed of the computation. Computing the 450 frames took 9.6 seconds; with reading them back and encoding the video, it took 20.7 seconds.
 
-### Demo video
+### Demo videos
 
-[Test No. 1: threads of light and an aurora (YouTube, 20 seconds)](https://www.youtube.com/watch?v=PjLACGl9nys)
+Click a picture to watch the video on YouTube.
 
-The pictures and the music were computed by programs written in the style of CUDA, on the CPU of the same 2015 iMac (Intel Core i7-5775R). The GPU and pseudo VRAM were not used.
+**[Test No. 1: threads of light and an aurora (20 seconds)](https://www.youtube.com/watch?v=PjLACGl9nys)**
+
+[![Threads of light: glowing curves in purple, blue and orange on a dark background](docs/demo_no1.jpg)](https://www.youtube.com/watch?v=PjLACGl9nys)
+
 The music is a part of J.S. Bach's Prelude in C major, BWV 846; it is not a recording, but was computed from the score.
-The programs for this video are not included in this repository. The video was not computed in real time.
+
+**[Test No. 2: an old-school megademo (40 seconds)](https://www.youtube.com/watch?v=Pk28UInG_nE)**
+
+[![Metaballs reflecting a red and white checkered floor, with a scrolling message below](docs/demo_no2.jpg)](https://www.youtube.com/watch?v=Pk28UInG_nE)
+
+Copper bars, plasma, a rotozoomer, a tunnel and metaballs. Drawn at 480x270 and enlarged 4 times.
+
+**[Test No. 3: polygons and acid house (92 seconds; flashing lights)](https://www.youtube.com/watch?v=E1iLCwgvUX0)**
+
+[![A smiling rice bowl made of polygons, surrounded by shiny knots and colored blocks](docs/demo_no3.jpg)](https://www.youtube.com/watch?v=E1iLCwgvUX0)
+
+Polygons, shaders, shadows, reflections, motion blur and 200,000 particles.
+
+The pictures and the music of all three videos were computed by programs written in the style of CUDA, on the CPU of the same 2015 iMac (Intel Core i7-5775R). The GPU and pseudo VRAM were not used.
+The programs for these videos are not included in this repository. The videos were not computed in real time.
 
 ## Requirements
 

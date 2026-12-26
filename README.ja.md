@@ -29,11 +29,28 @@ CUDA 形式で書かれた計算を、Mac の GPU（Metal）または CPU で実
 
 ### 実験映像
 
-[試験 No.1：光の糸とオーロラ（YouTube、20 秒）](https://www.youtube.com/watch?v=PjLACGl9nys)
+画像をクリックすると、YouTube で映像を見られます。
 
-映像も音楽も、CUDA 形式で書いたプログラムを、同じ 2015 年モデルの iMac の CPU（Intel Core i7-5775R）で計算したものです。GPU と擬似VRAM は使用していません。
+**[試験 No.1：光の糸とオーロラ（20 秒）](https://www.youtube.com/watch?v=PjLACGl9nys)**
+
+[![光の糸。暗い背景に、紫、青、橙に光る曲線](docs/demo_no1.jpg)](https://www.youtube.com/watch?v=PjLACGl9nys)
+
 曲は J.S. バッハの「前奏曲 ハ長調 BWV 846」の一部で、録音ではなく、楽譜の音をプログラムで計算したものです。
-この映像のプログラムは、このリポジトリーには含まれていません。リアルタイムで計算した映像ではありません。
+
+**[試験 No.2：当時風のメガデモ（40 秒）](https://www.youtube.com/watch?v=Pk28UInG_nE)**
+
+[![赤と白の市松模様の床が映り込むメタボールと、下を流れる文字](docs/demo_no2.jpg)](https://www.youtube.com/watch?v=Pk28UInG_nE)
+
+光る帯、プラズマ、回転拡大、トンネル、メタボールです。480x270 で描き、4 倍に拡大しました。
+
+**[試験 No.3：ポリゴンとアシッドハウス（92 秒、点滅する場面があります）](https://www.youtube.com/watch?v=E1iLCwgvUX0)**
+
+[![ポリゴンで作った笑顔のごはん茶碗と、周りを囲む光沢のある結び目と色の付いた柱](docs/demo_no3.jpg)](https://www.youtube.com/watch?v=E1iLCwgvUX0)
+
+ポリゴン、シェーダー、影、映り込み、モーションブラー、20 万個の光の粒です。
+
+三本とも、映像も音楽も、CUDA 形式で書いたプログラムを、同じ 2015 年モデルの iMac の CPU（Intel Core i7-5775R）で計算したものです。GPU と擬似VRAM は使用していません。
+これらの映像のプログラムは、このリポジトリーには含まれていません。リアルタイムで計算した映像ではありません。
 
 ## 動作環境
 

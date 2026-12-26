@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 xledx
+// SSD2CUDA shim for <cuda/std/atomic> (libcu++): cuda::std::atomic_ref, the std::atomic API on a plain
+// variable, for device code. CPU mode runs blocks on several cores at once, so these are real atomic
+// operations (the compiler's __atomic builtins, which also work in C++17, before std::atomic_ref).
+#pragma once
+#include <atomic>
+#include <cstring>
+#include <type_traits>
+namespace cuda {
+namespace std {
+using ::std::memory_order;
+using ::std::memory_order_relaxed;
+using ::std::memory_order_consume;
+using ::std::memory_order_acquire;
+using ::std::memory_order_release;
+using ::std::memory_order_acq_rel;
+using ::std::memory_order_seq_cst;
+using ::std::atomic;
+using ::std::atomic_thread_fence;
+
+template <class T> class atomic_ref {
+public:
+    static constexpr bool is_always_lock_free = sizeof(T) <= 8;
+    static constexpr size_t required_alignment = alignof(T);
+    explicit atomic_ref(T& v) : p_(&v) {}
+    atomic_ref(const atomic_ref&) = default;
+    atomic_ref& operator=(const atomic_ref&) = delete;
+
+    T load(memory_order o = memory_order_seq_cst) const {
+        T r;
+        __atomic_load(p_, &r, order(o));
+        return r;
+    }
+    void store(T v, memory_order o = memory_order_seq_cst) const { __atomic_store(p_, &v, order(o)); }
+    T exchange(T v, memory_order o = memory_order_seq_cst) const {
+        T r;
+        __atomic_exchange(p_, &v, &r, order(o));
+        return r;
+    }
+    bool compare_exchange_weak(T& expected, T desired, memory_order o = memory_order_seq_cst) const {
+        return __atomic_compare_exchange(p_, &expected, &desired, true, order(o), failOrder(o));
+    }
+    bool compare_exchange_strong(T& expected, T desired, memory_order o = memory_order_seq_cst) const {
+        return __atomic_compare_exchange(p_, &expected, &desired, false, order(o), failOrder(o));
+    }
+    bool compare_exchange_weak(T& expected, T desired, memory_order s, memory_order f) const {
+        return __atomic_compare_exchange(p_, &expected, &desired, true, order(s), order(f));
+    }
+    bool compare_exchange_strong(T& expected, T desired, memory_order s, memory_order f) const {
+        return __atomic_compare_exchange(p_, &expected, &desired, false, order(s), order(f));
+    }
+    operator T() const { return load(); }
+    T operator=(T v) const { store(v); return v; }
+
+    // Arithmetic (integers and floating point) and bit operations (integers only).
+    T fetch_add(T v, memory_order o = memory_order_seq_cst) const { return update([v](T x) { return add(x, v); }, o); }
+    T fetch_sub(T v, memory_order o = memory_order_seq_cst) const { return update([v](T x) { return add(x, negate(v)); }, o); }
+    T fetch_and(T v, memory_order o = memory_order_seq_cst) const { return update([v](T x) { return T(x & v); }, o); }
+    T fetch_or(T v, memory_order o = memory_order_seq_cst) const { return update([v](T x) { return T(x | v); }, o); }
+    T fetch_xor(T v, memory_order o = memory_order_seq_cst) const { return update([v](T x) { return T(x ^ v); }, o); }
+    T operator++() const { return add(fetch_add(T(1)), T(1)); }
+    T operator++(int) const { return fetch_add(T(1)); }
+    T operator--() const { return add(fetch_sub(T(1)), negate(T(1))); }
+    T operator--(int) const { return fetch_sub(T(1)); }
+    T operator+=(T v) const { return add(fetch_add(v), v); }
+    T operator-=(T v) const { return add(fetch_sub(v), negate(v)); }
+    T operator&=(T v) const { return fetch_and(v) & v; }
+    T operator|=(T v) const { return fetch_or(v) | v; }
+    T operator^=(T v) const { return fetch_xor(v) ^ v; }
+
+protected:
+    // Integers wrap around like std::atomic_ref (INT_MAX + 1 is INT_MIN): the sum is taken in the
+    // unsigned type of the same size, since overflowing a signed int is undefined behavior in C++
+    //. Floating point adds normally.
+    static T add(T a, T b) {
+        if constexpr (::std::is_integral<T>::value) {
+            using U = typename ::std::make_unsigned<T>::type;
+            U sum = U(U(a) + U(b));
+            T r;
+            ::std::memcpy(&r, &sum, sizeof r);
+            return r;
+        } else {
+            return a + b;
+        }
+    }
+    static T negate(T v) {
+        if constexpr (::std::is_integral<T>::value) {
+            using U = typename ::std::make_unsigned<T>::type;
+            U n = U(U(0) - U(v));
+            T r;
+            ::std::memcpy(&r, &n, sizeof r);
+            return r;
+        } else {
+            return -v;
+        }
+    }
+    static int order(memory_order o) {
+        switch (o) {
+        case memory_order_relaxed: return __ATOMIC_RELAXED;
+        case memory_order_consume: return __ATOMIC_CONSUME;
+        case memory_order_acquire: return __ATOMIC_ACQUIRE;
+        case memory_order_release: return __ATOMIC_RELEASE;
+        case memory_order_acq_rel: return __ATOMIC_ACQ_REL;
+        default: return __ATOMIC_SEQ_CST;
+        }
+    }
+    // A failed compare-exchange only loads, so it cannot use a release order.
+    static int failOrder(memory_order o) {
+        return o == memory_order_acq_rel ? __ATOMIC_ACQUIRE : o == memory_order_release ? __ATOMIC_RELAXED : order(o);
+    }
+    // Any read-modify-write as a compare-exchange loop (works for every type, floating point included).
+    template <class F> T update(F f, memory_order o) const {
+        T old = load(memory_order_relaxed);
+        while (!compare_exchange_weak(old, f(old), o, memory_order_relaxed)) {}
+        return old;
+    }
+    T* p_;
+};
+}  // namespace std
+}  // namespace cuda

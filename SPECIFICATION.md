@@ -2,7 +2,7 @@
 
 [日本語](SPECIFICATION.ja.md)
 
-- Covers: menu v6.15 (version of 28 December 2026)
+- Covers: menu v6.17 (version of 28 December 2026)
 - State: **experimental and for research. Every part is unfinished, including pseudo VRAM.** This specification can change without notice.
 - Purpose: experiments and research on running CUDA-style computations on the GPU of an Intel iMac.
 - GohanKuuda is not NVIDIA CUDA. It is not affiliated with, approved by or endorsed by NVIDIA.
@@ -89,7 +89,7 @@ dist/engine/build/s2cc main.cu helper.cpp -Iinclude -DCOUNT=10 -O2 -o program
 - Short names such as `-DN=10` work. A name that GohanKuuda's own headers use is defined after those headers, so it does not change them. This does not apply to `.c` files, where all names are defined first.
 - **Known issue with `#define`:** in a `.cu` file, write `#define N 10` after the `#include` lines. Before them, it breaks the build with some headers (`cufft.h`, `cooperative_groups.h` and `mma.h` were found to fail with `N`).
 - The converter finds its headers and runtime from its own place, so do not move `s2cc` out of its folder.
-- The input `.cu` file is not changed. Intermediate files stay in `build/s2c/` next to the converter (`dist/engine/build/s2c/`).
+- The input `.cu` file is not changed. Intermediate files stay in `build/s2c/` next to the converter (`dist/engine/build/s2c/`). While the service runs, it deletes old ones (chapter 6).
 - If a program names a `.fatbin`, `.cubin` or `.ptx` file, a stand-in file may be written next to the input. It does not contain NVIDIA machine code.
 
 ### How CUDA is expressed in Metal
@@ -246,6 +246,8 @@ Usually the menu starts the service. The memory probe has to be in `ROOT`; witho
 | `status.txt` | Current state, rewritten about every 2 seconds during a job |
 | `service.log` | Log of the service |
 | `stop_job` | Written by the menu to ask for a job to be stopped |
+| `clean_now` | Written by the menu to ask for old intermediate files to be deleted now |
+| `clean.txt` | Result of the last cleanup |
 
 A result folder holds `build.log` (build log), `run.log` (program output), `result.txt` (summary), `ssd2cuda.status` (program state), `src/` (the received source) and `program` (the built program). Some are missing when a job ended early or does not use CUDA functions.
 
@@ -292,8 +294,32 @@ budget = the smaller of the chosen amount and the cap
 | `mem_fraction` | 10 to 100 | Older form of the budget, in percent. Used only when `mem_limit_mib` is missing |
 | `disk_limit` | `off`, MiB, `max` | Amount of pseudo VRAM |
 | `disk_dir` | Folder | Location of pseudo VRAM |
+| `clean_days` | `auto`, 0 to 3650 | Deletion of intermediate files: by free disk space, or older than this many days. 0 never deletes them automatically |
 
-Without a settings file, jobs run on the GPU for up to 60 seconds, the main memory budget is automatic and pseudo VRAM is off.
+Without a settings file, jobs run on the GPU for up to 60 seconds, the main memory budget is automatic, pseudo VRAM is off and `clean_days` is `auto`.
+
+### Cleanup of intermediate files
+
+Building a job leaves intermediate files in the converter's `build/s2c/`. Finished programs do not need them. Between jobs, the service deletes old ones.
+
+```text
+limit = the smaller of (free space - room to keep) / 50 and 2 GiB
+        0 when the free space is not more than the room to keep
+```
+
+The room to keep is the larger of 10 GiB and 1/10 of the disk, but at most 20 GiB.
+
+| Setting | What is deleted | When |
+|---|---|---|
+| `auto` (default) | Files older than 1 day. If the rest is over the limit, the oldest files as well, until 4/5 of the limit is left | 1 minute after the start, after each job and every hour |
+| 1 to 3650 | Files older than this many days | 1 minute after the start and every 6 hours |
+| 0 | Nothing | Never |
+
+- "Delete now" in the menu deletes files older than 1 hour with any setting. During a job, it waits until the job has finished.
+- Files from the last hour are never deleted, so the total can be over the limit for a while.
+- Only files that the converter made are deleted. Files of a build that is still running, the `.lock` files, and other files in that folder stay.
+- The inbox, results, settings and logs are not touched.
+- Time while the Mac sleeps does not count toward the 1 hour or 6 hours between checks.
 
 ### Live guard for a running job
 
@@ -350,7 +376,7 @@ A service started from the menu ends with the menu. A second one does not run in
 | VRAM and pseudo VRAM (experimental) | Amount slider, location, suggested amount |
 | Details | Use of GPU, memory and disk |
 | Logs and folders | Opens the inbox, results and logs |
-| Settings | Start at login, run limit (60 seconds, 5 minutes, 10 minutes), language (Japanese, English), advanced |
+| Settings | Start at login, run limit (60 seconds, 5 minutes, 10 minutes), automatic deletion of unneeded files, language (Japanese, English), advanced |
 | Troubleshooting | Check the files, rebuild status and settings, show the version |
 
 - Pause (stop taking jobs) and Quit are at the bottom.
@@ -419,6 +445,7 @@ For running programs on their own. For its jobs, the service sets the device, th
 | 604 small tests (GPU) | Passed |
 | 32 GiB of pseudo VRAM (iMac GPU) | 64 blocks of 512 MiB were allocated, the 65th was refused, and part of the data was read back. Writing to all of it was not tested |
 | Choosing another location during a run (iMac CPU and GPU) | The running program kept its location and finished correctly. It used two blocks of 300 MB |
+| Cleanup during builds (CPU, two Macs) | 22 builds finished correctly while 132 intermediate files were deleted |
 
 The machines were an iMac (21.5-inch, 2015, Intel Iris Pro 6200, macOS 15.8.2 (24H225) on OCLP) and a MacBook (AMD Radeon R9 M370X). Pseudo VRAM was tested on the iMac only.
 

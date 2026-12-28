@@ -29,7 +29,7 @@ static NSURL* gRootRef; static NSString* gAppName;
 static NSURL* gAppRef; static NSString* gBundleId;   // gBundleId: this app's bundle identifier, read at launch
 static NSString* const kAgentLabel = @"local.imac.gohankuuda.menu";
 // Shown in the menu so both Macs can see which version runs. Same as Info.plist.
-static NSString* const kVersion = @"v6.15（2026-12-28。保存先を計算中でも変更できるように修正）";
+static NSString* const kVersion = @"v6.17（2026-12-28。途中のファイルの上限を、ディスクの空きから自動で計算）";
 using KV = std::map<std::string, std::string>;
 static KV readKV(NSString* path) {
     KV m; std::ifstream f(path.fileSystemRepresentation); std::string line;
@@ -48,7 +48,19 @@ static NSDictionary<NSString*, NSString*>* englishTable() {
     static NSDictionary<NSString*, NSString*>* t; static dispatch_once_t once;
     dispatch_once(&once, ^{ t = @{
         @"不明": @"unknown",
-        @"v6.15（2026-12-28。保存先を計算中でも変更できるように修正）": @"v6.15 (2026-12-28: the location can be changed while a job is running)",
+        @"v6.17（2026-12-28。途中のファイルの上限を、ディスクの空きから自動で計算）": @"v6.17 (2026-12-28: the limit for leftover files is worked out from the free disk space)",
+        @"　自動（空きに合わせて削除。標準）": @"　Automatic (fits the free disk space, default)",
+        @"たまっている途中のファイル：%@ ／ 上限 %@": @"Leftover files: %@ of at most %@",
+        @"たまっている途中のファイル：%@（空きが少ないため、1 時間より前のものは残しません）": @"Leftover files: %@ (the disk is nearly full: only the last hour's are kept)",
+        @"不要なファイルの自動削除": @"Delete unneeded files",
+        @"計算の準備で作られた、途中のファイルだけを削除します": @"Deletes only files left over from preparing jobs",
+        @"計算の結果と受付フォルダーは削除しません": @"Results and the drop folder are never deleted",
+        @"　1 日より前のファイルを削除": @"　Older than 1 day", @"　7 日より前のファイルを削除": @"　Older than 7 days",
+        @"　30 日より前のファイルを削除": @"　Older than 30 days", @"　自動では削除しない": @"　Never automatically",
+        @"　今すぐ削除（1 時間より前のファイル）": @"　Delete now (older than 1 hour)", @"　計算が終わったあとに削除します…": @"　Will delete when the job is done…",
+        @"　削除しています…": @"　Deleting…",
+        @"最後の削除：%@、%@ を削除": @"Last cleanup: %@, %@ deleted", @"最後の確認：%@、削除するファイルはありませんでした": @"Last check: %@, nothing to delete",
+        @"最後の削除：まだ行っていません": @"Last cleanup: not yet", @"残っている途中のファイル：%@": @"Files still kept: %@",
         @"本体の内蔵ディスク": @"This Mac's internal disk",
         @"内蔵": @"internal", @"外付け": @"external",
         @"%@（%@、安全な最大量 %@）": @"%@ (%@, safe maximum %@)",
@@ -313,6 +325,7 @@ static int gpuUtilization() {
     IOObjectRelease(it);
     return best;
 }
+static long cleanDays() { NSUserDefaults* d = [NSUserDefaults standardUserDefaults]; return [d objectForKey:@"cleanDays"] ? [d integerForKey:@"cleanDays"] : -1; }
 static NSImage* tinted(NSImage* src, NSColor* color) {
     return [NSImage imageWithSize:src.size flipped:NO drawingHandler:^BOOL(NSRect r) {
         [src drawInRect:r]; [color set]; NSRectFillUsingOperation(r, NSCompositingOperationSourceAtop); return YES;
@@ -364,6 +377,8 @@ static BOOL isDark(NSAppearance* a) {
 @property(strong) NSProgressIndicator *diskBar, *memoryBar;
 @property(strong) NSImage *icon, *greenIcon, *blueIcon, *lightBlueIcon, *redIcon;
 @property(strong) NSArray<NSMenuItem*>* limitItems;
+@property(strong) NSArray<NSMenuItem*>* cleanItems;   // v6.16: how old a leftover file must be (tag: days, 0 = never, -1 = automatic)
+@property(strong) NSMenuItem *cleanNowItem, *cleanLine, *cleanLeft;
 @property(strong) NSSlider* memSlider;         // the amount for the next job, in steps of 256 M below 1 G, 1 G above
 @property(strong) NSTextField* memSliderLabel;
 @property(strong) NSArray<NSNumber*>* memSteps;  // MiB for each slider position; the last one is 0 = up to the cap
@@ -461,6 +476,15 @@ static BOOL isDark(NSAppearance* a) {
         NSMenuItem* i = [lm addItemWithTitle:p[0] action:@selector(setLimit:) keyEquivalent:@""]; i.target = self; i.tag = [p[1] integerValue]; [li addObject:i];
     }
     self.limitItems = li; lim.submenu = lm;
+    // v6.16: files left over from builds; the service deletes them (Cleanup.h)
+    NSMenu* cm = [self group:m title:T(@"不要なファイルの自動削除")]; NSMutableArray* ci = [NSMutableArray new];
+    [self info:cm].title = T(@"計算の準備で作られた、途中のファイルだけを削除します"); [self info:cm].title = T(@"計算の結果と受付フォルダーは削除しません");
+    for (NSArray* p in @[@[T(@"　自動（空きに合わせて削除。標準）"), @(-1)], @[T(@"　1 日より前のファイルを削除"), @1], @[T(@"　7 日より前のファイルを削除"), @7], @[T(@"　30 日より前のファイルを削除"), @30], @[T(@"　自動では削除しない"), @0]]) {
+        NSMenuItem* i = [self add:cm title:p[0] action:@selector(setClean:)]; i.tag = [p[1] integerValue]; [ci addObject:i];
+    }
+    self.cleanItems = ci; [cm addItem:[NSMenuItem separatorItem]];
+    self.cleanNowItem = [self add:cm title:T(@"　今すぐ削除（1 時間より前のファイル）") action:@selector(cleanNow)];
+    self.cleanLine = [self info:cm]; self.cleanLeft = [self info:cm];
     // v6.6: the language of every text of the menu (the two names are shown in their own language, so either can be found)
     NSMenuItem* langItem = [m addItemWithTitle:T(@"表示言語 ／ Language") action:nil keyEquivalent:@""];
     NSMenu* lgm = [NSMenu new]; lgm.autoenablesItems = NO;
@@ -505,7 +529,7 @@ static BOOL isDark(NSAppearance* a) {
 }
 - (void)applicationDidFinishLaunching:(NSNotification*)n {
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
-    [d registerDefaults:@{@"device": @"gpu", @"runLimit": @60, @"memFraction": @100, @"memLimitMiB": @0, @"diskLimit": @"off"}];
+    [d registerDefaults:@{@"device": @"gpu", @"runLimit": @60, @"memFraction": @100, @"memLimitMiB": @0, @"diskLimit": @"off", @"cleanDays": @(-1)}];
     self.item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
     [self buildMenu];
     NSImage* icon = riceBowlIcon();
@@ -577,7 +601,8 @@ static BOOL isDark(NSAppearance* a) {
     long fraction = std::min<long>(100, std::max<long>(10, [d integerForKey:@"memFraction"]));
     NSString* dl = [d stringForKey:@"diskLimit"] ?: @"off";
     if (!([dl isEqualToString:@"off"] || [dl isEqualToString:@"max"] || (dl.longLongValue >= 1 && dl.longLongValue <= (1LL << 30)))) dl = @"off";
-    NSString* text = [NSString stringWithFormat:@"device=%@\nrun_limit=%ld\nmem_limit_mib=%ld\nmem_fraction=%ld\ndisk_limit=%@\n", device, runLimit, limitMiB, fraction, dl];
+    NSString* text = [NSString stringWithFormat:@"device=%@\nrun_limit=%ld\nmem_limit_mib=%ld\nmem_fraction=%ld\ndisk_limit=%@\nclean_days=%@\n", device, runLimit, limitMiB, fraction, dl,
+                      cleanDays() < 0 ? @"auto" : @(std::min<long>(3650, cleanDays()))];
     NSString* dir = [d stringForKey:@"diskDir"];   // v6.10: without it the service uses its own folder at the top of the chosen disk
     if (dir.length && strlen(dir.fileSystemRepresentation) < 240) text = [text stringByAppendingFormat:@"disk_dir=%@\n", dir];
     NSString* tmp = sub(@".settings.txt.tmp");
@@ -591,6 +616,10 @@ static BOOL isDark(NSAppearance* a) {
     if ([ns(s["job"]) writeToFile:tmp atomically:NO encoding:NSUTF8StringEncoding error:nil]) rename(tmp.fileSystemRepresentation, sub(@"stop_job").fileSystemRepresentation);
     [self refresh];
 }
+// v6.17: clean_days=auto: a day, and the limit that the service works out from the free disk space (Cleanup.h: allowance)
+// v6.16: the service sees <root>/clean_now between two jobs, removes it and then the leftover files older than an hour.
+- (void)cleanNow { if (self.service.running) close(open(sub(@"clean_now").fileSystemRepresentation, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644)); [self refresh]; }
+- (void)setClean:(NSMenuItem*)i { [[NSUserDefaults standardUserDefaults] setInteger:i.tag forKey:@"cleanDays"]; [self settingsChanged]; }
 - (NSString*)lastJob {
     NSArray* all = [[[NSFileManager defaultManager] contentsOfDirectoryAtPath:sub(@"outbox") error:nil] sortedArrayUsingSelector:@selector(compare:)];
     for (NSString* d in all.reverseObjectEnumerator) if (![d hasPrefix:@"."]) return d;
@@ -741,6 +770,22 @@ static BOOL isDark(NSAppearance* a) {
     for (NSMenuItem* i in self.limitItems) i.state = i.tag == limit ? NSControlStateValueOn : NSControlStateValueOff;
     const BOOL jobNow = alive && !s["job"].empty() && s["state"] != "idle" && s["state"] != "stopped", asked = [[NSFileManager defaultManager] fileExistsAtPath:sub(@"stop_job")];
     self.stopItem.enabled = jobNow && !asked; self.stopItem.title = jobNow && asked ? T(@"　計算を停止しています…") : T(@"　実行中の計算を停止");
+    for (NSMenuItem* i in self.cleanItems) i.state = i.tag == std::max<long>(-1, cleanDays()) ? NSControlStateValueOn : NSControlStateValueOff;
+    const BOOL cleanAsked = alive && [[NSFileManager defaultManager] fileExistsAtPath:sub(@"clean_now")];
+    self.cleanNowItem.enabled = alive && !cleanAsked;
+    self.cleanNowItem.title = !cleanAsked ? T(@"　今すぐ削除（1 時間より前のファイル）") : jobNow ? T(@"　計算が終わったあとに削除します…") : T(@"　削除しています…");
+    KV cl = readKV(sub(@"clean.txt")); const long cleanAt = atol(cl["time"].c_str());
+    if (cleanAt > 0) {
+        const long lastAt = atol(cl["last_time"].c_str());   // the last time that something was deleted
+        NSString* when = [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:lastAt > 0 ? lastAt : cleanAt] dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];
+        self.cleanLine.title = lastAt > 0 ? [NSString stringWithFormat:T(@"最後の削除：%@、%@ を削除"), when, memText(strtod(cl["last_bytes"].c_str(), nullptr))]
+                                                             : [NSString stringWithFormat:T(@"最後の確認：%@、削除するファイルはありませんでした"), when];
+        NSString* kept = memText(strtod(cl["kept_bytes"].c_str(), nullptr)); const double most = strtod(cl["limit"].c_str(), nullptr);
+        self.cleanLeft.title = cl["limit"].empty() || cleanDays() >= 0 ? [NSString stringWithFormat:T(@"残っている途中のファイル：%@"), kept]
+                             : most > 0 ? [NSString stringWithFormat:T(@"たまっている途中のファイル：%@ ／ 上限 %@"), kept, memText(most)]
+                                        : [NSString stringWithFormat:T(@"たまっている途中のファイル：%@（空きが少ないため、1 時間より前のものは残しません）"), kept];
+    } else self.cleanLine.title = T(@"最後の削除：まだ行っていません");
+    self.cleanLeft.hidden = cleanAt <= 0;
     self.pauseItem.title = self.paused ? T(@"再開") : T(@"一時停止");
     self.loginItem.state = [[NSFileManager defaultManager] fileExistsAtPath:agentPath()] ? NSControlStateValueOn : NSControlStateValueOff;
 }
@@ -981,7 +1026,7 @@ static BOOL isDark(NSAppearance* a) {
     }
     for (NSString* d in @[@"inbox", @"outbox"]) [fm createDirectoryAtPath:sub(d) withIntermediateDirectories:YES attributes:nil error:nil];
     NSUserDefaults* ud = [NSUserDefaults standardUserDefaults];
-    for (NSString* k in @[@"device", @"runLimit", @"memFraction", @"memLimitMiB", @"diskLimit"]) [ud removeObjectForKey:k];   // v6.8 (E): back to registerDefaults' values
+    for (NSString* k in @[@"device", @"runLimit", @"memFraction", @"memLimitMiB", @"diskLimit", @"cleanDays"]) [ud removeObjectForKey:k];   // v6.8 (E): back to registerDefaults' values
     asideMetalCache();   // v6.8 (F)
     self.memSteps = nil; self.diskSteps = nil;
     if (!self.paused) [self startService];

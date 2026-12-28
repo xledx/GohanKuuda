@@ -44,7 +44,15 @@
 //   start, the device and the folder count from the next job. "Stop this job" in the menu writes the job's name to
 //   <root>/stop_job: the job ends as "stopped from the menu", also while it waits or builds.
 //   Work already handed to the GPU cannot be taken back: a kernel that runs then still runs to its end.
+//
+// Cleanup (v6.16): while no job waits, the files s2cc left in the engine's build/s2c more than clean_days days ago (settings.txt:
+//   0 = never, 1 to 3650) are removed: a minute after the start, then every 6 hours. clean_days=auto (v6.17, also without the
+//   line): a day, and what is left may take only so much as the disk's free space allows (Cleanup.h: allowance); looked at
+//   after every job too, and every hour. "Clean up now" in the menu
+//   writes <root>/clean_now: then those older than an hour go. What is removed and what never is: Cleanup.h. clean.txt says what
+//   the last cleanup did. The jobs' results (outbox/) are never touched.
 #include "SafeMax.h"
+#include "Cleanup.h"
 #include <cerrno>
 #include <climits>
 #include <csignal>
@@ -99,6 +107,7 @@ static std::string setting(const char* key, const char* envName) {
             : k == "run_limit" ? (digits(v) && num(v) >= 1 && num(v) <= 86400)
             : k == "mem_limit_mib" ? (digits(v) && num(v) <= (1ull << 30))
             : k == "mem_fraction" ? (digits(v) && num(v) >= 10 && num(v) <= 100)
+            : k == "clean_days" ? (v == "auto" || (digits(v) && num(v) <= 3650))
             : k == "disk_limit" ? (v == "off" || v == "max" || (digits(v) && num(v) >= 1 && num(v) <= (1ull << 30)))
             : k == "disk_dir" ? (!v.empty() && v[0] == '/' && v.size() < 1000 && v.find("/..") == std::string::npos) : false;
     if (ok) return v;
@@ -443,6 +452,45 @@ static void job(const std::string& name) {
     logLine("job " + id + ": " + verdict + " -> outbox/" + id);
 }
 
+// The cleanup, called only between jobs. Asked from the menu it runs at once, else when it is due.
+static std::map<std::string, std::string> readClean() {
+    std::map<std::string, std::string> m;
+    if (FILE* f = fopen((gRoot + "/clean.txt").c_str(), "r")) {
+        char line[256]; while (fgets(line, sizeof line, f)) { std::string l = line; l.erase(l.find_last_not_of("\r\n") + 1); auto eq = l.find('='); if (eq != std::string::npos) m[l.substr(0, eq)] = l.substr(eq + 1); }
+        fclose(f);
+    }
+    return m;
+}
+static void tidy(bool afterJob) {
+    static double next = upTime() + 60;   // not in the first minute, when jobs may wait
+    const std::string v = setting("clean_days", "CLEAN_DAYS"); const bool byItself = v != "0" && !(digits(v) && num(v) <= 3650);   // auto
+    const std::string ask = gRoot + "/clean_now"; const bool asked = access(ask.c_str(), F_OK) == 0;
+    if (!asked && upTime() < next && !(byItself && afterJob)) return;
+    next = upTime() + (byItself ? 1 : 6) * 3600;
+    const uint64_t days = byItself ? 1 : num(v);
+    if (asked) unlink(ask.c_str());
+    else if (!days) return;
+    uint64_t freeB = 0, size = 0, limit = cleanup::kNoLimit;
+    if (byItself && cleanup::room(gEngine, freeB, size)) limit = cleanup::allowance(freeB, size);
+    const cleanup::Result r = cleanup::run(gEngine, asked ? 3600 : long(days) * 86400, [] { return gStop != 0; }, limit);
+    if (r.files || r.failed)
+        logLine("cleanup: removed " + std::to_string(r.files) + " files left from builds (" + gib(r.bytes) + "), older than " +
+                (asked ? "an hour (asked from the menu)" : std::to_string(days) + " days") +
+                (r.over ? " or, " + std::to_string(r.over) + " of them, over the limit of " + gib(limit) + " (" + gib(freeB) + " free on the disk)" : "") +
+                "; kept " + std::to_string(r.kept) + " (" + gib(r.keptBytes) + ")" + (r.failed ? "; could not remove " + std::to_string(r.failed) : ""));
+    // last_*: the last time that something was removed (a check that found nothing does not replace it)
+    auto old = readClean(); const bool v616 = !old.count("last_time") && num(old["files"]) > 0;
+    const std::string at = std::to_string(long(time(nullptr))), lt = r.files ? at : old[v616 ? "time" : "last_time"], lb = r.files ? std::to_string(r.bytes) : old[v616 ? "bytes" : "last_bytes"];
+    const std::string tmp = gRoot + "/clean.txt.tmp";
+    if (FILE* f = fopen(tmp.c_str(), "w")) {
+        fprintf(f, "time=%s\nasked=%d\nfiles=%ld\nbytes=%llu\nover=%ld\nkept=%ld\nkept_bytes=%llu\nfailed=%ld\n", at.c_str(), int(asked), r.files,
+                (unsigned long long)r.bytes, r.over, r.kept, (unsigned long long)r.keptBytes, r.failed);
+        if (limit != cleanup::kNoLimit) fprintf(f, "limit=%llu\ndisk_free=%llu\n", (unsigned long long)limit, (unsigned long long)freeB);
+        if (digits(lt)) fprintf(f, "last_time=%s\nlast_bytes=%llu\n", lt.c_str(), (unsigned long long)num(lb));
+        fclose(f); rename(tmp.c_str(), (gRoot + "/clean.txt").c_str());
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc != 3) { fprintf(stderr, "usage: gohankuuda_resident ROOT ENGINE\n"); return 2; }
     // Absolute paths: jobs run with their own folder as the working directory, so relative ones would break.
@@ -490,10 +538,12 @@ int main(int argc, char** argv) {
                 fclose(p);
             }
     }
+    unlink((gRoot + "/clean_now").c_str());   // a request to an earlier service
     Mem m0 = memNow();
     logLine("started: inbox " + gRoot + "/inbox, engine " + gEngine + ", s2cc " + sha(gEngine + "/build/s2cc").substr(0, 12) +
             "; memory total " + gib(m0.total) + ", usable now " + gib(m0.usable) + ", GPU " + gGpu["gpu_name"] +
             " working set " + gib(m0.gpuWorkingSet) + ", one buffer at most " + gib(m0.gpuMaxBuffer));
+    bool ran = false;   // a job has run since the last look at the leftover files
     while (!gStop) {
         status("idle", "");
         std::vector<std::string> ready;
@@ -508,8 +558,8 @@ int main(int argc, char** argv) {
             closedir(d);
         }
         std::sort(ready.begin(), ready.end());
-        if (!ready.empty()) job(ready[0]);
-        else for (int i = 0; i < 10 && !gStop; ++i) usleep(200000);
+        if (!ready.empty()) { job(ready[0]); ran = true; }
+        else { tidy(ran); ran = false; for (int i = 0; i < 10 && !gStop; ++i) usleep(200000); }
     }
     status("stopped", "");
     logLine(gAlone ? "stopped (the program that started this service ended)" : "stopped");

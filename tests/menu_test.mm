@@ -21,6 +21,11 @@ static void dump(NSMenu* m, int d) { for (NSMenuItem* i in m.itemArray) { if (i.
 static NSString* settings() { return [NSString stringWithContentsOfFile:sub(@"settings.txt") encoding:NSUTF8StringEncoding error:nil]; }
 static void state(NSString* st, uint64_t room, NSString* mount) { [[NSString stringWithFormat:@"state=%@\ntime=%ld\ngpu_working_set=1610612736\nmem_total=17179869184\nmem_cap=5000000000\nchosen_room=%llu\ndisk_mount=%@\n", st, time(nullptr), room, mount] writeToFile:sub(@"status.txt") atomically:YES encoding:NSUTF8StringEncoding error:nil]; }
 static void spin(double s) { [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]]; }
+// 知らせの窓を出さずに、文だけを覚える
+@interface QuietApp : App @property (strong) NSString* said; @end
+@implementation QuietApp
+- (void)placeAlert:(NSString*)title text:(NSString*)text { self.said = [NSString stringWithFormat:@"%@／%@", title, text]; }
+@end
 int main(int c, char** v) { @autoreleasepool {
     gRoot = [NSString stringWithUTF8String:v[1]]; [NSApplication sharedApplication]; NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
     printf("home %s\n", NSHomeDirectory().UTF8String); if (![NSHomeDirectory() hasPrefix:gRoot]) { printf("試し用の場所でない\n"); return 2; }
@@ -28,7 +33,7 @@ int main(int c, char** v) { @autoreleasepool {
     ck(!englishFor(nil, @"ja-JP") && englishFor(nil, @"en-US") && englishFor(nil, @"fr-FR") && !englishFor(nil, nil) && englishFor(@"en", @"ja-JP") && !englishFor(@"ja", @"en-US"), "表示言語：選択した言語を優先し、選択がなければ Mac の設定に従う");
     [d setObject:@"ja" forKey:@"uiLanguage"];
     [d registerDefaults:@{@"device": @"gpu", @"runLimit": @60, @"memFraction": @100, @"memLimitMiB": @0, @"diskLimit": @"off"}];
-    App* a = [App new]; a.item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength]; const uint64_t G = 1ull << 30;
+    QuietApp* a = [QuietApp new]; a.item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength]; const uint64_t G = 1ull << 30;
     state(@"idle", 0, @""); [a buildMenu]; [a menuWillOpen:a.item.menu]; printf("--- 初めて使用する場合\n%s\n%s\n", a.diskSliderLabel.stringValue.UTF8String, a.vramLine.title.UTF8String); ck(!a.diskSlider.enabled && a.suggestItem.hidden, "置き場所を選ぶまでは動かせない");
     state(@"idle", 34 * G, @"/System/Volumes/Data"); [d setObject:@"32768" forKey:@"diskLimit"]; [d setDouble:400e6 forKey:@"diskSpeed"]; [a menuWillOpen:a.item.menu]; [a refresh]; printf("--- iMac と同じ量の場合\n"); dump(a.item.menu, 0);
     ck([a.vramLine.title containsString:@"33.5 G"], "合計は 1.5 と 32 で 33.5"); ck(a.diskSteps.count == 1 + 3 + 33 + 1, "つまみは 34 G で止まる");
@@ -38,6 +43,16 @@ int main(int c, char** v) { @autoreleasepool {
     [d setObject:@"65536" forKey:@"diskLimit"]; [a menuWillOpen:a.item.menu]; ck([a.vramLine.title containsString:@"35.5 G"], "大きすぎる設定は最大の 34 G と見せる");
     NSUInteger n = a.diskSteps.count; state(@"running", 2 * G, @"/System/Volumes/Data"); [a rebuildDiskSlider]; ck(a.diskSteps.count == n, "仕事中はつまみの幅が変わらない");
     state(@"idle", 34 * G, @"/System/Volumes/Data"); printf("--- 置き場所\n"); [a rebuildPlaces];
+    {   // 計算中に保存先を変える：選べて、次の計算からと知らせる
+        NSTask* t = [NSTask new]; t.executableURL = [NSURL fileURLWithPath:@"/bin/sleep"]; t.arguments = @[@"30"]; [t launchAndReturnError:nil]; a.service = t;
+        NSString* rec = ns(places::support() + "/disk_selection"); NSString* other = @"uuid=00000000-0000-0000-0000-000000000000\nmount=/Volumes/試し\nname=試し\nkind=external\n";
+        auto pick = [&](NSString* st) { [other writeToFile:rec atomically:NO encoding:NSUTF8StringEncoding error:nil]; chmod(rec.fileSystemRepresentation, 0600); state(st, 34 * G, @"/Volumes/試し"); a.said = nil; [a rebuildPlaces];
+            for (NSMenuItem* i in a.placeMenu.itemArray.copy) if ([i.representedObject isEqualToString:ns(v[2])]) [a choosePlace:i]; return places::saved("mount", places::support()) == v[2]; };
+        ck(pick(@"running") && [a.said hasPrefix:T(@"次の計算から、新しい保存先を使用します")] && [a.said containsString:@"取り外さないでください"], "計算中でも保存先を選べて、知らせが出る"); printf("%s\n", a.said.UTF8String);
+        [a rebuildPlaces]; a.said = nil; for (NSMenuItem* i in a.placeMenu.itemArray.copy) if ([i.representedObject isEqualToString:ns(v[2])]) [a choosePlace:i]; ck(!a.said, "同じ保存先を選び直しても知らせは出ない");
+        ck(pick(@"building") && !a.said, "組み立て中は、知らせなしで選べる"); ck(pick(@"idle") && !a.said, "計算していないときは、知らせなしで選べる");
+        [t terminate]; a.service = nil; state(@"idle", 34 * G, @"/System/Volumes/Data"); [a rebuildPlaces]; spin(4);
+    }
     for (int k = 2; k < c; ++k) for (NSMenuItem* i in a.placeMenu.itemArray.copy) if ([i.representedObject isEqualToString:ns(v[k])]) { [a choosePlace:i]; spin(5); [a rebuildPlaces]; std::string now = places::saved("mount", places::support());
         printf("%s を選ぶ：書く速さ 毎秒 %.0f MB\n", v[k], [d doubleForKey:@"diskSpeed"] / 1e6); ck(now == v[k], "記録が変わる"); ck([settings() containsString:[NSString stringWithFormat:@"disk_dir=%@\n", ns(places::folder(v[k]))]], "設定に場所が入る"); ck([d doubleForKey:@"diskSpeed"] > 0, "速さが測れる"); }
     dump(a.placeMenu, 1);

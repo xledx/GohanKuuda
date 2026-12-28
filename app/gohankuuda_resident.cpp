@@ -109,7 +109,7 @@ struct Mem {
     uint64_t total = 0, avail = 0, reserve = 0, usable = 0, gpuWorkingSet = 0, gpuMaxBuffer = 0, gpuMax = 0;
     uint64_t budget = 0, gpuBudget = 0, diskFree = 0; int fraction = 100; bool unified = false;
     uint64_t swapFree = 0, swapSize = 0, diskSize = 0, diskRoom = UINT64_MAX, cap = 0, limit = 0;  // limit 0 = up to the cap
-    std::string diskMount, diskKind;
+    std::string diskMount, diskKind, diskUuid;
     uint64_t chosenRoom = 0;   // the most the chosen disk may hold on this Mac (SafeMax.h), for disk-backed storage
 };
 static Mem memNow() {
@@ -128,6 +128,7 @@ static Mem memNow() {
         char line[1024];
         while (fgets(line, sizeof line, s)) {
             if (!strncmp(line, "mount=", 6)) { m.diskMount = line + 6; m.diskMount.erase(m.diskMount.find_last_not_of("\r\n") + 1); }
+            if (!strncmp(line, "uuid=", 5)) { m.diskUuid = line + 5; m.diskUuid.erase(m.diskUuid.find_last_not_of("\r\n") + 1); }
             if (!strncmp(line, "kind=", 5)) { m.diskKind = line + 5; m.diskKind.erase(m.diskKind.find_last_not_of("\r\n") + 1); }
         }
         fclose(s);
@@ -363,6 +364,12 @@ static void job(const std::string& name) {
             // Memory: wait (at most 10 minutes) while the cap (memory and disk room) is under 256 MiB, then fix the budget.
             Mem m = memNow();
             for (int i = 0; i < 300 && m.cap < (256ull << 20) && !gStop && !stopAsked(); ++i) { status("waiting", id); sleep(2); m = memNow(); }
+            // A newly chosen disk is saved in two steps: its record, then its folder in settings.txt. A job that starts between
+            // them waits until both name the same disk (at most 2 seconds).
+            std::string placeDir = setting("disk_dir", "GOHANKUUDA_DISK_DIR");
+            for (int i = 0; i < 10 && !gStop && setting("disk_limit", "GOHANKUUDA_DISK_LIMIT") != "off" && !placeDir.empty() && (m.diskMount.empty() || placeDir.compare(0, m.diskMount.size() + 1, m.diskMount + "/") != 0); ++i) {
+                usleep(200000); m = memNow(); placeDir = setting("disk_dir", "GOHANKUUDA_DISK_DIR");
+            }
             if (gStop) verdict = "stopped before run";
             else if (stopAsked()) verdict = "stopped from the menu before run";
             else if (m.cap < (256ull << 20)) verdict = m.usable < (256ull << 20) ? "insufficient memory after waiting (not run)"
@@ -381,7 +388,7 @@ static void job(const std::string& name) {
             uint64_t diskCap = 0, diskReserveGiven = 0; std::string diskDir;
             std::string dl = setting("disk_limit", "GOHANKUUDA_DISK_LIMIT");
             if (!dl.empty() && dl != "off") {
-                diskDir = setting("disk_dir", "GOHANKUUDA_DISK_DIR");
+                diskDir = placeDir;
                 if (diskDir.empty() && !m.diskMount.empty()) diskDir = m.diskMount + "/gohankuuda_smoke_1107";
                 struct statfs dfs{};
                 if (m.diskMount.empty()) diskUse = "off (no disk chosen)";
@@ -399,6 +406,8 @@ static void job(const std::string& name) {
                         diskReserveGiven = std::min<uint64_t>(freeNow - diskCap, safemax::keepFree(m.diskSize));
                         diskUse = "on";
                         diskEnv = {"SSD2CUDA_DISK=" + diskDir, "SSD2CUDA_DISK_RESERVE=" + std::to_string(diskReserveGiven)};
+                        // The job keeps this disk to its end, whatever is chosen in the menu meanwhile.
+                        if (!m.diskUuid.empty()) diskEnv.push_back("SSD2CUDA_DISK_CHOSEN=" + m.diskUuid + " " + m.diskMount);
                         if (m.diskKind == "internal") diskEnv.push_back("SSD2CUDA_DISK_ALLOW_INTERNAL=1");
                     }
                 }

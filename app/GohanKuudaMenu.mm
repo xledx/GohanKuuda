@@ -29,7 +29,7 @@ static NSURL* gRootRef; static NSString* gAppName;
 static NSURL* gAppRef; static NSString* gBundleId;   // gBundleId: this app's bundle identifier, read at launch
 static NSString* const kAgentLabel = @"local.imac.gohankuuda.menu";
 // Shown in the menu so both Macs can see which version runs. Same as Info.plist.
-static NSString* const kVersion = @"v6.14（2026-12-26。英語の表記を修正。最初の表示言語は Mac の設定に従う）";
+static NSString* const kVersion = @"v6.15（2026-12-28。保存先を計算中でも変更できるように修正）";
 using KV = std::map<std::string, std::string>;
 static KV readKV(NSString* path) {
     KV m; std::ifstream f(path.fileSystemRepresentation); std::string line;
@@ -48,7 +48,7 @@ static NSDictionary<NSString*, NSString*>* englishTable() {
     static NSDictionary<NSString*, NSString*>* t; static dispatch_once_t once;
     dispatch_once(&once, ^{ t = @{
         @"不明": @"unknown",
-        @"v6.14（2026-12-26。英語の表記を修正。最初の表示言語は Mac の設定に従う）": @"v6.14 (2026-12-26: revised English wording; the menu first follows the Mac's language)",
+        @"v6.15（2026-12-28。保存先を計算中でも変更できるように修正）": @"v6.15 (2026-12-28: the location can be changed while a job is running)",
         @"本体の内蔵ディスク": @"This Mac's internal disk",
         @"内蔵": @"internal", @"外付け": @"external",
         @"%@（%@、安全な最大量 %@）": @"%@ (%@, safe maximum %@)",
@@ -62,8 +62,8 @@ static NSDictionary<NSString*, NSString*>* englishTable() {
         @"%.0f 秒": @"%.0f s", @"%.0f 分": @"%.0f min",
         @"%@（未接続）": @"%@ (not connected)",
         @"%@（空き容量不足）": @"%@ (not enough free space)",
-        @"計算の実行中は、保存先を変更できません": @"The location cannot be changed while a job is running",
-        @"計算が終了してから、もう一度選択してください。": @"Try again after the job has finished.",
+        @"次の計算から、新しい保存先を使用します": @"The new location is used from the next job",
+        @"実行中の計算は、開始時の保存先を使い続けます。計算が終了するまで、そのディスクを取り外さないでください。": @"The running job keeps the location it started with. Do not disconnect that disk until the job has finished.",
         @"保存先を変更できませんでした": @"The location could not be changed",
         @"以前の保存先を維持しています。（%@）": @"The previous location is still in use. (%@)",
         @"GohanKuuda（実験用 CUDA 方式。NVIDIA の CUDA ではありません）": @"GohanKuuda (experimental CUDA-style mode; not NVIDIA CUDA)",
@@ -881,15 +881,16 @@ static BOOL isDark(NSAppearance* a) {
     }
 }
 - (void)placeAlert:(NSString*)title text:(NSString*)text { [NSApp activateIgnoringOtherApps:YES]; NSAlert* a = [NSAlert new]; a.messageText = title; a.informativeText = text; [a runModal]; }
-// A program checks the saved record when it first keeps memory on disk, so the record changes only between jobs.
+// The place can be changed at any time: a program keeps the disk it started with (s2c_disk.h), and the next one uses the new disk.
 - (void)choosePlace:(NSMenuItem*)i {
-    if (self.service.running && readKV(sub(@"status.txt"))["state"] != "idle") { [self placeAlert:T(@"計算の実行中は、保存先を変更できません") text:T(@"計算が終了してから、もう一度選択してください。")]; return; }
-    std::string why = "missing", dir;
+    std::string why = "missing", dir, before = places::saved("mount", places::support());
+    const bool busy = self.service.running && readKV(sub(@"status.txt"))["state"] == "running" && !before.empty() && ![ns(before) isEqualToString:i.representedObject];
     for (const places::Place& p : places::list()) if ([ns(p.mount) isEqualToString:i.representedObject]) { why = places::choose(p); dir = p.dir; }
     if (!why.empty()) { [self placeAlert:T(@"保存先を変更できませんでした") text:[NSString stringWithFormat:T(@"以前の保存先を維持しています。（%@）"), ns(why)]]; return; }
     [[NSUserDefaults standardUserDefaults] setObject:ns(dir) forKey:@"diskDir"];
     [self measureSpeed:dir];
     [self settingsChanged];
+    if (busy) [self placeAlert:T(@"次の計算から、新しい保存先を使用します") text:T(@"実行中の計算は、開始時の保存先を使い続けます。計算が終了するまで、そのディスクを取り外さないでください。")];
 }
 - (void)menuWillOpen:(NSMenu*)menu { if (menu == self.placeMenu) [self rebuildPlaces]; if (menu == self.item.menu) { [self rebuildMemSlider]; [self rebuildDiskSlider]; } }
 - (void)setLimit:(NSMenuItem*)i { [[NSUserDefaults standardUserDefaults] setInteger:i.tag forKey:@"runLimit"]; [self settingsChanged]; [self refresh]; }

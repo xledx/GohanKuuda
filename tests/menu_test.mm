@@ -62,13 +62,30 @@ int main(int c, char** v) { @autoreleasepool {
     auto prog = [&](uint64_t used) { state(@"running\njob=J1", 2 * G, @"/System/Volumes/Data"); [[NSString stringWithFormat:@"state=gpu\nmode=cuda\npid=%d\ntime=%ld\ndisk_used_by_us=%llu\ndisk_cap=%llu\n", getpid(), time(nullptr), used, 32 * G] writeToFile:[w stringByAppendingPathComponent:@"ssd2cuda.status"] atomically:YES encoding:NSUTF8StringEncoding error:nil]; };
     prog(512ull << 20); ck([bar() hasSuffix:@"擬似VRAM 512 M / 32 G"], "計算中：512 M"); prog(12 * G + G / 2); ck([bar() hasSuffix:@"擬似VRAM 12.5 G / 32 G"], "計算中：12.5 G（空きが減っても設定の量は 32 G）");
     ck([a.item.menu itemWithTitle:@"GohanKuuda（実験用）"] && [a.item.menu itemWithTitle:@"VRAM と擬似VRAM（実験用）"] && [a.vramLine.title containsString:@"＋ 擬似VRAM"], "見出しに実験用と擬似VRAM");
-    NSMenu* set = [a.item.menu itemWithTitle:@"設定"].submenu; int seen = 0; for (NSMenuItem* i in set.itemArray) seen += !i.hidden && !i.separatorItem; ck(seen == 4 && set.itemArray.lastObject.submenu.itemArray.count == 6, "設定は三つと上級者向けだけ");
+    NSMenu* set = [a.item.menu itemWithTitle:@"設定"].submenu; int seen = 0; for (NSMenuItem* i in set.itemArray) seen += !i.hidden && !i.separatorItem; ck(seen == 5 && set.itemArray.lastObject.submenu.itemArray.count == 6, "設定は四つと上級者向けだけ");
     [a setCpu]; ck([settings() containsString:@"device=cpu\n"] && a.cpuItem.state == NSControlStateValueOn, "CPU を選べる"); [a setGpu]; ck([settings() containsString:@"device=gpu\n"], "GPU に戻せる");
     [a setLimit:a.limitItems[1]]; ck([settings() containsString:@"run_limit=300\n"], "5 分を選べる"); [a setLimit:a.limitItems[0]]; ck([settings() containsString:@"run_limit=60\n"], "60 秒に戻せる");
     a.memSlider.integerValue = 2; [a memSliderMoved:a.memSlider]; printf("%s\n", a.memSliderLabel.stringValue.UTF8String); ck([settings() containsString:@"mem_limit_mib=768\n"], "本体メモリーのつまみ"); a.memSlider.integerValue = a.memSteps.count - 1; [a memSliderMoved:a.memSlider]; printf("%s\n", a.memSliderLabel.stringValue.UTF8String); ck([settings() containsString:@"mem_limit_mib=0\n"], "おまかせに戻せる");
     [d setObject:@"off" forKey:@"diskLimit"]; state(@"idle", 34 * G, @"/System/Volumes/Data"); ck(![bar() containsString:@"擬似"], "使わない設定なら出さない"); [d setObject:@"max" forKey:@"diskLimit"]; ck([bar() hasSuffix:@"擬似VRAM 0 / 34 G"], "最大の設定");
     [d setObject:@"en" forKey:@"uiLanguage"]; [a buildMenu]; [a menuWillOpen:a.item.menu]; [a refresh]; printf("--- 英語（上の段）\n"); for (NSMenuItem* i in a.item.menu.itemArray) if (!i.hidden && !i.separatorItem && !i.view) printf("%s\n", i.title.UTF8String); printf("%s\n", a.diskSliderLabel.stringValue.UTF8String);
     printf("--- 英語（設定）\n"); dump([a.item.menu itemWithTitle:@"Settings"].submenu, 1);
+    // v6.16: 「不要なファイルの自動削除」
+    {
+        [d setObject:@"ja" forKey:@"uiLanguage"]; [d removeObjectForKey:@"cleanDays"]; [a buildMenu]; NSString *cn = sub(@"clean_now"), *ct = sub(@"clean.txt"); for (NSString* p in @[cn, ct]) [NSFileManager.defaultManager removeItemAtPath:p error:nil];
+        auto on = [&] { NSInteger t = -9; int k = 0; for (NSMenuItem* i in a.cleanItems) if (i.state == NSControlStateValueOn) { t = i.tag; k++; } return k == 1 ? t : -9; };
+        [a writeSettings]; [a refresh]; ck(on() == -1 && a.cleanItems.count == 5 && a.cleanItems[0].state == NSControlStateValueOn && [settings() containsString:@"clean_days=auto\n"], "不要なファイル：標準は自動"); ck([a.cleanLine.title containsString:@"まだ"] && a.cleanLeft.hidden, "まだ行っていないと表示");
+        for (NSMenuItem* i in a.cleanItems) { [a setClean:i]; ck(on() == i.tag && [settings() containsString:i.tag < 0 ? @"clean_days=auto\n" : [NSString stringWithFormat:@"clean_days=%ld\n", (long)i.tag]], i.title.UTF8String); }
+        [a cleanNow]; ck(![NSFileManager.defaultManager fileExistsAtPath:cn] && !a.cleanNowItem.enabled, "常駐が止まっていれば、今すぐ削除は選べない");
+        NSTask* t = [NSTask new]; t.executableURL = [NSURL fileURLWithPath:@"/bin/sleep"]; t.arguments = @[@"30"]; [t launchAndReturnError:nil]; a.service = t;
+        state(@"idle", 34 * G, @"/System/Volumes/Data"); [a refresh]; ck(a.cleanNowItem.enabled, "動いていれば選べる"); [a cleanNow]; ck([NSFileManager.defaultManager fileExistsAtPath:cn] && !a.cleanNowItem.enabled && [a.cleanNowItem.title containsString:@"削除しています"], "頼むと、待つ表示になる");
+        state(@"running\njob=J1", 34 * G, @"/System/Volumes/Data"); [a refresh]; ck([a.cleanNowItem.title containsString:@"計算が終わったあと"], "計算中は、終わったあとと表示"); [NSFileManager.defaultManager removeItemAtPath:cn error:nil];
+        auto done = [&](long f, uint64_t b, NSString* more) { [[NSString stringWithFormat:@"time=%ld\nfiles=%ld\nbytes=%llu\nkept=3\nkept_bytes=%llu\n%@", time(nullptr), f, b, 45ull << 20, more] writeToFile:ct atomically:NO encoding:NSUTF8StringEncoding error:nil]; [a refresh]; printf("%s\n%s\n", a.cleanLine.title.UTF8String, a.cleanLeft.title.UTF8String); };
+        [a setClean:a.cleanItems[1]]; done(100, 3 * G, [NSString stringWithFormat:@"last_time=%ld\nlast_bytes=%llu\n", time(nullptr), 3 * G]); ck([a.cleanLine.title containsString:@"3 G を削除"] && [a.cleanLeft.title containsString:@"45 M"] && !a.cleanLeft.hidden, "消した量と残った量"); done(0, 0, @""); ck([a.cleanLine.title containsString:@"ありませんでした"], "消す物がなかったとき");
+        done(0, 0, [NSString stringWithFormat:@"last_time=%ld\nlast_bytes=%llu\n", time(nullptr) - 86400, 2 * G]); ck([a.cleanLine.title containsString:@"2 G を削除"], "次の確認で何も消えなくても、最後の削除を見せる");
+        NSString* lim = @"limit=623902720\ndisk_free=52676055040\n"; done(0, 0, lim); ck(![a.cleanLeft.title containsString:@"上限"], "日数で選んだときは、上限を見せない"); [a setClean:a.cleanItems[0]];
+        done(0, 0, lim); ck([a.cleanLeft.title containsString:@"45 M ／ 上限 595 M"], "自動のときは、たまっている量と上限"); done(0, 0, @"limit=0\ndisk_free=9000000000\n"); ck([a.cleanLeft.title containsString:@"空きが少ない"], "空きが少ないとき");
+        [t terminate]; a.service = nil; [d removeObjectForKey:@"cleanDays"]; [NSFileManager.defaultManager removeItemAtPath:ct error:nil]; state(@"idle", 34 * G, @"/System/Volumes/Data"); spin(1);
+    }
     // v6.12: 「実行中の計算を停止」
     [d setObject:@"ja" forKey:@"uiLanguage"]; [a buildMenu];
     a.service = [NSTask new]; a.service.launchPath = @"/bin/sleep"; a.service.arguments = @[@"30"]; [a.service launch]; NSString* sj = sub(@"stop_job"); [NSFileManager.defaultManager removeItemAtPath:sj error:nil];

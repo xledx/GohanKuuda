@@ -2,7 +2,7 @@
 
 [日本語](SPECIFICATION.ja.md)
 
-- Covers: menu v6.14 (version of 26 December 2026)
+- Covers: menu v6.15 (version of 28 December 2026)
 - State: **experimental and for research. Every part is unfinished, including pseudo VRAM.** This specification can change without notice.
 - Purpose: experiments and research on running CUDA-style computations on the GPU of an Intel iMac.
 - GohanKuuda is not NVIDIA CUDA. It is not affiliated with, approved by or endorsed by NVIDIA.
@@ -192,6 +192,7 @@ One request cannot be larger than the GPU's largest buffer. Large amounts have t
 - Network locations, cloud-synced folders, read-only disks, disk images and disks of unknown type are not used.
 - When a program runs on its own, an internal disk is used only with `SSD2CUDA_DISK_ALLOW_INTERNAL=1`.
 - The chosen disk is remembered by its unique ID as well as its location. Another disk with the same name is not written to.
+- A program keeps the disk that was chosen when it started. If another disk is chosen while it runs, the next program uses the new one.
 - The record is `~/Library/Application Support/GohanKuuda/disk_selection`. If there is none yet, a program that runs on its own records the disk it uses first.
 
 ### Safe maximum
@@ -355,7 +356,7 @@ A service started from the menu ends with the menu. A second one does not run in
 - Pause (stop taking jobs) and Quit are at the bottom.
 - The menu bar shows the used and the chosen amount of pseudo VRAM.
 - The file check compares files with their fingerprints (SHA-256) from the build.
-- The location of pseudo VRAM cannot be changed during a job.
+- The location of pseudo VRAM can be changed during a job. The running job keeps the location it started with, so do not disconnect that disk until the job has finished.
 - When a location is chosen, its write speed is measured with up to 128 MiB for about 2 seconds.
 - Pseudo VRAM is off at first.
 - Until a language is chosen, the menu is in Japanese on a Mac set to Japanese and in English otherwise.
@@ -380,6 +381,7 @@ For running programs on their own. For its jobs, the service sets the device, th
 | `SSD2CUDA_DISK_RESERVE` | 10737418240 (10 GiB) | Free space to keep on the disk |
 | `SSD2CUDA_DISK_CAP` | none | Limit for all pseudo VRAM together |
 | `SSD2CUDA_DISK_ALLOW_INTERNAL` | none | `1` allows an internal disk |
+| `SSD2CUDA_DISK_CHOSEN` | automatic | Unique ID and location of the disk chosen at the start. GohanKuuda sets it; do not set it by hand |
 | `CXX` | `clang++` | The C++ compiler. It has to be clang |
 | `S2CC_VERBOSE` | none | `1` shows the commands the converter runs |
 
@@ -416,6 +418,7 @@ For running programs on their own. For its jobs, the service sets the device, th
 | 128 of those samples (GPU) | Passed. Samples that might hang the GPU were not run |
 | 604 small tests (GPU) | Passed |
 | 32 GiB of pseudo VRAM (iMac GPU) | 64 blocks of 512 MiB were allocated, the 65th was refused, and part of the data was read back. Writing to all of it was not tested |
+| Choosing another location during a run (iMac CPU and GPU) | The running program kept its location and finished correctly. It used two blocks of 300 MB |
 
 The machines were an iMac (21.5-inch, 2015, Intel Iris Pro 6200, macOS 15.8.2 (24H225) on OCLP) and a MacBook (AMD Radeon R9 M370X). Pseudo VRAM was tested on the iMac only.
 

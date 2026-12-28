@@ -30,6 +30,7 @@ struct ComputePipelineState;
 #if defined(__APPLE__)
 #include "s2c_disk.h"
 #include "s2c_resources.h"
+namespace { [[maybe_unused]] const bool gDiskChoiceKept = s2c::disk::rememberChoice(); }   // before main
 #endif
 #if S2C_METAL
 #include "s2c_gpu_select.h"

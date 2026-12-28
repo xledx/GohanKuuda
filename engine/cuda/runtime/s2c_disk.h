@@ -266,7 +266,29 @@ class MacBackend : public Backend {
         while (n < s.size()) { ssize_t k = ::write(fd, s.data() + n, s.size() - n); if (k <= 0) return false; n += k; }
         return true;
     }
+    std::string chosenAtStart;   // "uuid mount", or empty
+    static std::string line(const std::string& text, const char* key) {
+        const std::string k = std::string(key) + "="; size_t a = text.rfind(k, 0) == 0 ? 0 : text.find("\n" + k);
+        if (a == std::string::npos) return {};
+        a += (a ? 1 : 0) + k.size(); return text.substr(a, text.find('\n', a) - a);
+    }
 public:
+    // The disk a program keeps its memory on is the one that was chosen when it started. The user may choose another disk while
+    // it runs; that choice is for the next program. (Compared with the record at the first use only, such a change made every
+    // allocation of a program that had started but not yet used CUDA fail as "out of memory", 2026-12-28.)
+    void startedWith(const char* chosen) { chosenAtStart = chosen ? chosen : ""; }
+    /// "uuid mount" from the saved record, or empty: no record, or one that is not this user's private file.
+    std::string recorded() {
+        int d = directory(selectionRoot); if (d < 0) return {};
+        struct stat st{}, s{}; int f = -1; std::string out; char buf[16385];
+        if (!fstat(d, &st) && st.st_uid == getuid() && !(st.st_mode & 077)) f = openat(d, "disk_selection", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (f >= 0 && !fstat(f, &s) && S_ISREG(s.st_mode) && s.st_uid == getuid() && !(s.st_mode & 077)) {
+            ssize_t n = read(f, buf, sizeof buf - 1); std::string text = n > 0 && n < ssize_t(sizeof buf - 1) ? std::string(buf, size_t(n)) : "";
+            std::string uuid = line(text, "uuid"), mount = line(text, "mount"); if (!uuid.empty() && !mount.empty()) out = uuid + " " + mount;
+        }
+        if (f >= 0) ::close(f);
+        ::close(d); return out;
+    }
     explicit MacBackend(std::string root = {}) {
         if (passwd* p = getpwuid(getuid())) home = p->pw_dir;
         selectionRoot = root.empty() ? home + "/Library/Application Support/GohanKuuda" : std::move(root);
@@ -316,6 +338,7 @@ public:
     bool selection(const Volume& v, std::string& error) override {
         for (const auto& field : {v.uuid, v.mount, v.name, v.kind, v.type, v.protocol, v.removable})
             if (field.find_first_of("\n\r") != std::string::npos) { error = "invalid selection metadata"; return false; }
+        if (!chosenAtStart.empty() && !v.uuid.empty() && chosenAtStart == v.uuid + " " + v.mount) return true;
         // Only this application directory is created, never the selected scratch directory.
         if (mkdir(selectionRoot.c_str(), 0700) != 0 && errno != EEXIST) { error = "selection directory is unavailable"; return false; }
         int d = directory(selectionRoot);
@@ -385,12 +408,20 @@ public:
 #if defined(S2C_DISK_TESTING)
 inline Store*& injectedStore() { static Store* value = nullptr; return value; }
 #endif
+/// Called once before main: keeps the choice this program starts with, also for the programs it starts itself.
+/// The GohanKuuda resident gives the same line to each job.
+inline bool rememberChoice() {
+    const char* path = std::getenv("SSD2CUDA_DISK");
+    if (!path || !*path || std::getenv("SSD2CUDA_DISK_CHOSEN")) return false;
+    std::string chosen = MacBackend().recorded();
+    return !chosen.empty() && setenv("SSD2CUDA_DISK_CHOSEN", chosen.c_str(), 0) == 0;
+}
 inline Store& store() {
 #if defined(S2C_DISK_TESTING)
     if (injectedStore()) return *injectedStore();
 #endif
     // Intentionally process-lifetime: no static destructor may unmap memory still used by a worker.
-    static auto* backend = new MacBackend;
+    static auto* backend = [] { auto* b = new MacBackend; b->startedWith(std::getenv("SSD2CUDA_DISK_CHOSEN")); return b; }();
     static auto* value = new Store(*backend, environment());
     return *value;
 }

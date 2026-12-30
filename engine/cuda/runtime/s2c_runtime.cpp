@@ -25,6 +25,14 @@ struct ComputePipelineState;
 }  // namespace MTL
 #endif
 
+#if S2C_METAL
+// macOS 10.13 and 10.14 lack some properties of Metal's objects; asking for one that is not there would end the program.
+static bool hasProperty(const void* object, const char* name) {
+    return object && reinterpret_cast<bool (*)(const void*, SEL, SEL)>(&objc_msgSend)(object, sel_registerName("respondsToSelector:"), sel_registerName(name));
+}
+static size_t largestBuffer(MTL::Device* d) { return hasProperty(d, "maxBufferLength") ? d->maxBufferLength() : size_t(1) << 30; }
+#endif
+
 #include "s2c_runtime.h"
 #include "s2c_cpu.h"
 #if defined(__APPLE__)
@@ -820,7 +828,7 @@ cudaError_t cudaMalloc(void** devPtr, size_t size) { if (::s2c::cpu::t) { return
         std::function<bool(void*, uint64_t)> wrap;
 #if S2C_METAL
         if (st().device) {
-            limit = st().device->maxBufferLength();
+            limit = largestBuffer(st().device);
             wrap = [&](void* pointer, uint64_t length) {
                 MTL::Buffer* b = st().device->newBuffer(pointer, size_t(length), MTL::ResourceStorageModeShared, nullptr);
                 if (!b) return false;
@@ -1301,7 +1309,7 @@ cudaError_t cudaGetDeviceProperties(cudaDeviceProp* prop, int device) { if (::s2
         prop->maxThreadsDim[0] = int(m.width);
         prop->maxThreadsDim[1] = int(m.height);
         prop->maxThreadsDim[2] = int(m.depth);
-        prop->integrated = d->lowPower() || d->hasUnifiedMemory();
+        prop->integrated = d->lowPower() || (hasProperty(d, "hasUnifiedMemory") && d->hasUnifiedMemory());
     } else
 #else
     void* d = nullptr;
@@ -2748,10 +2756,10 @@ void Launch::run() {
     }
     if (emuDevice) {   // a part of the scratch for each block of the launch, after every other buffer (s2cc: __s2c_wsdev)
         const size_t blocks = size_t(g.x) * g.y * g.z, bytes = blocks * (threads + (threads + 31) / 32 + 1) * 24;
-        if (bytes > s.device->maxBufferLength()) {
+        if (bytes > largestBuffer(s.device)) {
             enc->endEncoding();
             fail(cudaErrorMemoryAllocation, "%s: warp operations without SIMD groups need %zu bytes of device memory for %zu blocks of %zu threads (threadgroup memory has no room for them), more than one buffer may have (%lu)",
-                 name, bytes, blocks, threads, (unsigned long)s.device->maxBufferLength());
+                 name, bytes, blocks, threads, (unsigned long)largestBuffer(s.device));
             for (MTL::Buffer* t : temporary) t->release();
             if (printfBuffer) printfBuffer->release();
             pool->release();
@@ -2778,7 +2786,7 @@ void Launch::run() {
         MTL::Buffer* pb = printfBuffer;
         cb->addCompletedHandler([pb, at](MTL::CommandBuffer* c) {
             const uint32_t ticks = static_cast<const uint32_t*>(pb->contents())[at];
-            const double seconds = c->GPUEndTime() - c->GPUStartTime();
+            const double seconds = hasProperty(c, "GPUEndTime") ? c->GPUEndTime() - c->GPUStartTime() : 0;
             if (ticks > 1000 && seconds > 0) {
                 const double scale = 1e9 / (ticks / seconds);
                 gClockScale.store(uint32_t(scale < 1 ? 1 : scale > 100000 ? 100000 : scale + 0.5));

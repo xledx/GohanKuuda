@@ -44,6 +44,8 @@
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
+#include <sys/sysctl.h>
+#include <fts.h>   // std::filesystem needs macOS 10.15
 #endif
 #if defined(_WIN32)
 // Windows (MinGW, e.g. llvm-mingw): paths are kept with '/' inside s2cc (Windows accepts both), commands
@@ -73,7 +75,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#if !defined(__APPLE__)
 #include <filesystem>
+#endif
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -6378,6 +6382,34 @@ template <typename T> inline auto __s2c_sqrt(T x) -> decltype(sqrt(x)) { return 
 static const char* kMetalPrelude = R"MSL(#include <metal_stdlib>
 using namespace metal;
 
+// macOS 10.14 and 10.15 (Metal 2.1 and 2.2): these functions took no 64-bit integers before Metal 2.3, and every program failed there.
+#if __METAL_VERSION__ < 230
+namespace metal {
+METAL_FUNC ulong abs(ulong x) { return x; }
+METAL_FUNC long abs(long x) { return x < 0 ? as_type<long>(0ul - as_type<ulong>(x)) : x; }
+METAL_FUNC long min(long a, long b) { return b < a ? b : a; }
+METAL_FUNC ulong min(ulong a, ulong b) { return b < a ? b : a; }
+METAL_FUNC long max(long a, long b) { return a < b ? b : a; }
+METAL_FUNC ulong max(ulong a, ulong b) { return a < b ? b : a; }
+METAL_FUNC ulong clz(ulong x) { const uint h = uint(x >> 32); return h ? ulong(clz(h)) : 32ul + ulong(clz(uint(x))); }
+METAL_FUNC long clz(long x) { return long(clz(as_type<ulong>(x))); }
+METAL_FUNC ulong ctz(ulong x) { const uint l = uint(x); return l ? ulong(ctz(l)) : 32ul + ulong(ctz(uint(x >> 32))); }
+METAL_FUNC long ctz(long x) { return long(ctz(as_type<ulong>(x))); }
+METAL_FUNC ulong popcount(ulong x) { return ulong(popcount(uint(x))) + ulong(popcount(uint(x >> 32))); }
+METAL_FUNC long popcount(long x) { return long(popcount(as_type<ulong>(x))); }
+METAL_FUNC ulong mulhi(ulong a, ulong b) {
+    const uint al = uint(a), ah = uint(a >> 32), bl = uint(b), bh = uint(b >> 32);
+    const ulong ll = ulong(al) * bl, lh = ulong(al) * bh, hl = ulong(ah) * bl, hh = ulong(ah) * bh;
+    const ulong mid = (ll >> 32) + (lh & 0xfffffffful) + (hl & 0xfffffffful);
+    return hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
+}
+METAL_FUNC long mulhi(long a, long b) {
+    const ulong x = as_type<ulong>(a), y = as_type<ulong>(b);
+    return as_type<long>(mulhi(x, y) - (a < 0 ? y : 0ul) - (b < 0 ? x : 0ul));
+}
+}
+#endif
+
 // The runtime defines this as [[max_total_threads_per_threadgroup(N)]] when a launch needs bigger
 // blocks than the GPU allows by default (CUDA allows 1024 threads per block).
 #ifndef S2C_MAXTHREADS
@@ -9303,6 +9335,16 @@ static std::string rewriteAssert(const std::string& body, size_t offset) {
 // (prelude) pass it to __s2c_mask_used, which takes it by that type (void(mask) would not be enough), or, in the warp
 // emulation, to the meeting of the lanes it names.
 
+#if defined(__APPLE__)
+/// The oldest macOS a program is made for: 10.15, on an older Mac that Mac's own (10.13 at least). S2C_MACOS_MIN=10.13 asks for another one.
+static std::string macosMin() {
+    if (const char* e = std::getenv("S2C_MACOS_MIN"); e && *e && std::string(e).find_first_not_of("0123456789.") == std::string::npos) return std::string(" -mmacosx-version-min=") + e;
+    char v[32] = ""; size_t n = sizeof v - 1;
+    const bool old = sysctlbyname("kern.osrelease", v, &n, nullptr, 0) == 0 && std::atoi(v) > 0 && std::atoi(v) < 19;   // Darwin 19 is macOS 10.15
+    return old ? " -mmacosx-version-min=10.13" : " -mmacosx-version-min=10.15";
+}
+#endif
+
 /// Warp-level intrinsics -> Metal SIMD-group helpers (see kMetalPrelude). Kernels that use them are
 /// compiled so that Metal's SIMD group is 32 threads wide, the same as a CUDA warp (the runtime checks).
 static std::string rewriteWarp(const std::string& body) {
@@ -11260,6 +11302,25 @@ static std::string metalSafeNames(const std::string& s) {
     return std::regex_replace(s, reserved, "s2c_$1$2");
 }
 
+/// v6.23: before Metal 2.3 a kernel could not take a 64-bit integer, or a pointer to one, as an argument. For those it is written once more:
+/// the same bytes as uint2, and a line at the start of the body that gives them back their type. Empty: nothing to change.
+static std::set<std::string> wideNames(const std::string& src) {   // long, ulong, and the program's own names for them (typedef unsigned long long u64;)
+    std::set<std::string> names = {"long", "ulong", "size_t", "int64_t", "uint64_t", "ptrdiff_t"};
+    static const std::regex t(R"(\btypedef\s+([\w\s]+?)\s+(\w+)\s*;)"), u(R"(\busing\s+(\w+)\s*=\s*([\w\s]+?)\s*;)"), w(R"(\w+)");
+    for (int k = 0; k < 2; ++k) for (std::sregex_iterator it(src.begin(), src.end(), k ? u : t), end; it != end; ++it) {
+        const std::string type = (*it)[k ? 2 : 1], name = (*it)[k ? 1 : 2]; bool wide = false, other = false;
+        for (std::sregex_iterator x(type.begin(), type.end(), w), e; x != e; ++x) { const std::string s = x->str(); if (names.count(s)) wide = true; else if (s != "unsigned" && s != "signed" && s != "int" && s != "const") other = true; }
+        if (wide && !other) names.insert(name);
+    }
+    return names;
+}
+static std::string olderParam(const std::string& decl, std::string& body, const std::set<std::string>& wide) {
+    static const std::regex w(R"(^(constant|device)\s+(const\s+)?(\w+)\s*([&*])\s*(\w+)(\s*\[\[buffer\(\d+\)\]\])$)");
+    std::smatch m; if (!std::regex_match(decl, m, w) || !wide.count(m[3].str())) return "";
+    const std::string space = m[1].str() + " " + m[2].str(), type = space + m[3].str(), name = m[5]; const bool ref = m[4] == "&";
+    body += "    " + type + (ref ? "& " : "* ") + name + " = " + (ref ? "*" : "") + "reinterpret_cast<" + type + "*>(" + (ref ? "&" : "") + name + "_64);\n";
+    return space + "uint2" + m[4].str() + " " + name + "_64" + m[6].str();
+}
 static std::string paramTypeOnly(const std::string& decl) {   // "device float* a [[buffer(0)]]" -> "device float*"
     std::string d = std::regex_replace(decl, std::regex(R"(\s*\[\[.*\]\]\s*$)"), "");
     size_t e = d.size();
@@ -14842,7 +14903,14 @@ inline auto cx94_sum(uchar,P p,V v) -> decltype((atomicAdd)(p,v)){return (atomic
         }
         if (!f.templ.empty()) o << "template " << f.templ << "\n";
         o << "S2C_MAXTHREADS kernel void " << f.name << "(\n";
-        for (size_t i = 0; i < decls.size(); ++i) o << "    " << decls[i] << (i + 1 < decls.size() ? ",\n" : emuErrParam + ")\n{\n");
+        static std::string wideOf; static std::set<std::string> wide; if (wide.empty() || wideOf != gSrc) { wide = wideNames(gSrc); wideOf = gSrc; }   // v6.23
+        std::string old64;
+        for (size_t i = 0; i < decls.size(); ++i) {
+            const std::string end = i + 1 < decls.size() ? ",\n" : emuErrParam + ")\n{\n", older = f.templ.empty() ? olderParam(decls[i], old64, wide) : "";
+            if (older.empty()) o << "    " << decls[i] << end;
+            else o << "#if __METAL_VERSION__ < 230\n    " << older << "\n#else\n    " << decls[i] << "\n#endif\n    " << end;
+        }
+        if (!old64.empty()) o << "#if __METAL_VERSION__ < 230\n" << old64 << "#endif\n";
         if (!f.ns.empty()) o << "    using namespace " << f.ns << ";   // a kernel from this namespace: its helpers by their short names\n";
         // MacBook 2026-12-10: a kernel whose threads never work with one another (kn.block false) may run a block as
         // S2C_SPLIT threadgroups, when the GPU cannot give the whole block to one: the Intel Iris Pro built a heavy kernel
@@ -18167,6 +18235,20 @@ static std::string expandIncludes(const std::string& path, bool inBody) {   // w
 // headers have no such names. A -D name that is a word of these headers' code is therefore defined after them: the generated
 // host code reads the headers that the file uses first. A name the headers ask for (#if, #ifdef, #ifndef) or define
 // themselves, and one that starts with _, stays on the command line as before.
+static std::vector<std::string> filesUnder(const std::string& dir) {
+    std::vector<std::string> out;
+#if defined(__APPLE__)
+    char* at[] = {const_cast<char*>(dir.c_str()), nullptr};
+    if (FTS* t = fts_open(at, FTS_PHYSICAL | FTS_NOCHDIR, nullptr)) {
+        while (FTSENT* e = fts_read(t)) if (e->fts_info == FTS_F) out.push_back(e->fts_path);
+        fts_close(t);
+    }
+#else
+    std::error_code ec;
+    for (std::filesystem::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) if (it->is_regular_file()) out.push_back(it->path().string());
+#endif
+    return out;
+}
 static std::set<std::string> lateNamesW32a(const std::string& includeDir) {
     std::set<std::string> late, early;
     for (const auto& [n, v] : gDefines) {
@@ -18175,10 +18257,8 @@ static std::set<std::string> lateNamesW32a(const std::string& includeDir) {
     }
     if (late.empty()) return late;
     std::set<std::string> words;
-    std::error_code ec;
-    for (std::filesystem::recursive_directory_iterator it(includeDir, ec), end; !ec && it != end; it.increment(ec)) {
-        if (!it->is_regular_file()) continue;
-        std::istringstream lines(withoutCommentsAndLiterals(readFile(it->path().string())));
+    for (const std::string& file : filesUnder(includeDir)) {
+        std::istringstream lines(withoutCommentsAndLiterals(readFile(file)));
         bool more = false, asks = false;
         for (std::string line; std::getline(lines, line);) {
             std::vector<std::string> w;
@@ -18912,7 +18992,7 @@ int main(int argc, char** argv) {
         std::string flags = "-x c -std=gnu11 -O2 -w -fwrapv -fno-strict-float-cast-overflow"
                           + zeroInit + " -I" + quote(root + "/cuda/include") + extra;
 #if defined(__APPLE__)
-        flags += " -mmacosx-version-min=10.15";
+        flags += macosMin();
         if (!cpuOnly) flags += " -I" + quote(root + "/third_party/metal-cpp");
 #elif defined(_WIN32)
         flags += " -D_USE_MATH_DEFINES -pthread";
@@ -18961,7 +19041,7 @@ int main(int argc, char** argv) {
                               // hold different functions of the same name.
                               : " -bundle -bundle_loader " + quote(moduleFor) + " -Wl,-exported_symbol,'*N3s2c*'") + sources + others + " -o " + quote(output);
 #if defined(__APPLE__)
-        cmd += " -mmacosx-version-min=10.15";
+        cmd += macosMin();
         if (!partW31gx) cmd += " -framework DiskArbitration -framework CoreFoundation";
         if (!cpuOnly) cmd += " -I" + quote(root + "/third_party/metal-cpp");
         if (!cpuOnly && !partW31gx) cmd += " -framework Foundation -framework Metal -framework CoreGraphics";

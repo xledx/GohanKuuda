@@ -2,7 +2,7 @@
 
 [日本語](SPECIFICATION.ja.md)
 
-- Covers: menu v6.17 (version of 28 December 2026)
+- Covers: GohanKuuda v6.28 (version of 30 December 2026)
 - State: **experimental and for research. Every part is unfinished, including pseudo VRAM.** This specification can change without notice.
 - Purpose: experiments and research on running CUDA-style computations on the GPU of an Intel iMac.
 - GohanKuuda is not NVIDIA CUDA. It is not affiliated with, approved by or endorsed by NVIDIA.
@@ -26,14 +26,24 @@ Where the document and the program differ, the document is wrong.
 
 ## 1. Overview
 
-| Part | Role | Source |
+| Part | Role | Name |
 |---|---|---|
-| Converter | Reads a `.cu` file and makes a program that runs on a Mac | `engine/cuda/s2cc.cpp` |
+| Menu and window | Start the service from the menu bar, change settings, show results | `GohanKuuda.app` |
+| Resident service | Watches the inbox folder, converts and runs one job at a time | `gohankuuda_resident` |
+| Converter | Reads a `.cu` file and makes a program that runs on a Mac | `engine/build/s2cc` |
 | Runtime | Memory, kernel launches, synchronization, pseudo VRAM | `engine/cuda/runtime/` |
 | Headers | Independent rewrites that stand in for `cuda_runtime.h` and others | `engine/cuda/include/` |
-| Resident service | Watches the inbox folder, builds and runs one job at a time | `app/gohankuuda_resident.cpp` |
-| Menu | Starts the service from the menu bar, changes settings, opens results | `app/GohanKuudaMenu.mm` |
-| Memory probe | Asks Metal how much GPU memory there is | `app/gohankuuda_memprobe.mm` |
+| Built-in computations | Converted programs, which run without developer tools | `programs/` |
+| GPU check | Finds out with a small computation whether the GPU computes correctly | `gohankuuda_gpucheck` |
+| Memory probe | Asks Metal how much GPU memory there is | `gohankuuda_memprobe` |
+| Cleanup helper | Asks whether to clean up the rest after the app was put in the Trash | `gohankuuda_tidy` |
+
+When the app starts, it copies every part except the menu to the folder below and uses them there. The app itself does not change when it is used.
+This document calls that folder the parts folder.
+
+```text
+~/Library/Application Support/GohanKuuda/app
+```
 
 ```text
 Menu ── settings ──> Service ──> Converter ──> Built program ──> GPU (Metal) or CPU
@@ -43,22 +53,27 @@ Menu ── settings ──> Service ──> Converter ──> Built program ─
 
 The converter and the programs it builds also work on their own, without the service and the menu.
 
-Comments in the source contain the author's work notes: numbers such as `w14` or `v25`, the names of the test machines, and the names of tests and folders that are not in this repository. They are not needed to use the program. Some comments are in Japanese.
+The `engine` folder also holds the source of the converter, the runtime and the headers. Its comments contain the author's work notes, which are not needed to use the program.
 
 ## 2. Converter
 
 ### Usage
 
-After `bash build.sh`, the converter is `dist/engine/build/s2cc`. It is not installed as a command, so give its path.
+Usually you run a `.cu` file from the menu or the window. This chapter says how to use the converter itself in Terminal.
+After the app has been started once, the converter is `engine/build/s2cc` in the parts folder. It is not installed as a command, so give its path. The examples below need this line first:
+
+```bash
+S2CC="$HOME/Library/Application Support/GohanKuuda/app/engine/build/s2cc"
+```
 
 ```text
-dist/engine/build/s2cc file.cu [more .cu / .cpp / .c] [-o program] [-Idir] [-DNAME] [-O2] [-cpu-only] [-devices=N]
+"$S2CC" file.cu [more .cu / .cpp / .c] [-o program] [-Idir] [-DNAME] [-O2] [-cpu-only] [-devices=N]
 ```
 
 Build one file and run it:
 
 ```bash
-dist/engine/build/s2cc examples/small.cu -o small
+"$S2CC" small.cu -o small
 ./small
 ```
 
@@ -71,7 +86,7 @@ SSD2CUDA_DEVICE=cpu ./small
 Several files, with a folder for headers and a macro:
 
 ```text
-dist/engine/build/s2cc main.cu helper.cpp -Iinclude -DCOUNT=10 -O2 -o program
+"$S2CC" main.cu helper.cpp -Iinclude -DCOUNT=10 -O2 -o program
 ```
 
 | Option | Meaning |
@@ -85,11 +100,12 @@ dist/engine/build/s2cc main.cu helper.cpp -Iinclude -DCOUNT=10 -O2 -o program
 | `-h`, `--help` | Shows the usage |
 
 - Inputs are `.cu`, `.cpp`, `.cc`, `.cxx` and `.c`. Unknown options and other file types are refused.
+- Apple's developer tools (Xcode or the Command Line Tools) are required. The programs run on macOS 10.15 or later. When they are converted on a Mac with macOS 10.13 or 10.14, they are made for 10.13 or later.
 - clang is required. Other C++ compilers are refused because the results of number conversions differ.
 - Short names such as `-DN=10` work. A name that GohanKuuda's own headers use is defined after those headers, so it does not change them. This does not apply to `.c` files, where all names are defined first.
 - **Known issue with `#define`:** in a `.cu` file, write `#define N 10` after the `#include` lines. Before them, it breaks the build with some headers (`cufft.h`, `cooperative_groups.h` and `mma.h` were found to fail with `N`).
 - The converter finds its headers and runtime from its own place, so do not move `s2cc` out of its folder.
-- The input `.cu` file is not changed. Intermediate files stay in `build/s2c/` next to the converter (`dist/engine/build/s2c/`). While the service runs, it deletes old ones (chapter 6).
+- The input `.cu` file is not changed. Intermediate files stay in `engine/build/s2c/`. While the service runs, it deletes old ones (chapter 6).
 - If a program names a `.fatbin`, `.cubin` or `.ptx` file, a stand-in file may be written next to the input. It does not contain NVIDIA machine code.
 
 ### How CUDA is expressed in Metal
@@ -172,6 +188,17 @@ The limit for waiting for compilation is 30 seconds from the service, and none w
 With `SSD2CUDA_NO_CPU_FALLBACK=1` an error is returned instead of using the CPU.
 A kernel that cannot run on the CPU either shows the reason and returns `cudaErrorNotSupported`.
 
+### GPU check
+
+Before its first job on the GPU, the service runs one small computation with known answers there.
+
+- It covers whole numbers, fractions, shared memory with a barrier, and atomics. It may take up to 90 seconds.
+- If an answer is wrong, if it does not run or if it does not end, later jobs run on the CPU, including jobs for which the GPU was chosen.
+- The result is kept until the GPU, macOS or the check program changes. When the GPU was found not to be usable, "Advanced" in the menu can check it again.
+- On a Mac without a Metal GPU, and on macOS 10.13, jobs run on the CPU.
+
+Passing this check does not guarantee that every computation is correct.
+
 ## 5. Pseudo VRAM
 
 **This feature is experimental and unfinished.** It places large memory requested with `cudaMalloc` on a disk you choose.
@@ -188,7 +215,7 @@ One request cannot be larger than the GPU's largest buffer. Large amounts have t
 
 ### Where it can be placed
 
-- A writable APFS or HFS disk attached to this Mac, internal or external.
+- A writable APFS or HFS disk attached to this Mac, internal or external. On macOS 10.14 or earlier, only an external disk can be chosen.
 - Network locations, cloud-synced folders, read-only disks, disk images and disks of unknown type are not used.
 - When a program runs on its own, an internal disk is used only with `SSD2CUDA_DISK_ALLOW_INTERNAL=1`.
 - The chosen disk is remembered by its unique ID as well as its location. Another disk with the same name is not written to.
@@ -232,8 +259,8 @@ If reading or writing fails during a computation, for example because the disk w
 gohankuuda_resident ROOT ENGINE
 ```
 
-`ROOT` holds the inbox and results, `ENGINE` the converter (its `build/s2cc`). After `bash build.sh` they are `dist` and `dist/engine`.
-Usually the menu starts the service. The memory probe has to be in `ROOT`; without it the GPU amounts are shown as 0.
+Usually the menu starts the service. `ROOT` is the parts folder and `ENGINE` is the `engine` folder in it.
+The memory probe and the GPU check are in `ROOT`. Without the memory probe, the GPU amounts are shown as 0.
 
 ### Folders and files
 
@@ -242,12 +269,15 @@ Usually the menu starts the service. The memory probe has to be in `ROOT`; witho
 | `inbox/` | Put a `.cu` file, or a folder with `.cu` files, here |
 | `work/` | Work in progress |
 | `outbox/date_time_name/` | Results |
+| `programs/` | Programs that were converted before |
+| `buttons/` | Copies of the `.cu` files added to the window |
 | `settings.txt` | Settings written by the menu |
 | `status.txt` | Current state, rewritten about every 2 seconds during a job |
 | `service.log` | Log of the service |
 | `stop_job` | Written by the menu to ask for a job to be stopped |
 | `clean_now` | Written by the menu to ask for old intermediate files to be deleted now |
 | `clean.txt` | Result of the last cleanup |
+| `gpu_check.txt` | Result of the GPU check |
 
 A result folder holds `build.log` (build log), `run.log` (program output), `result.txt` (summary), `ssd2cuda.status` (program state), `src/` (the received source) and `program` (the built program). Some are missing when a job ended early or does not use CUDA functions.
 
@@ -256,7 +286,7 @@ A result folder holds `build.log` (build log), `run.log` (program output), `resu
 - One job at a time, in order of name.
 - Names ending in `.cpu.cu` or `.cpu` run on the CPU, `.gpu.cu` or `.gpu` on the GPU, others as set.
 - From a folder, the `.cu` and `.cpp` files directly in it are built together into one program. Files in folders below it and `.cc`, `.cxx` and `.c` files are not built, but headers can be included from there.
-- Files changed less than 3 seconds ago are taken as still being copied and wait.
+- Files changed less than 3 seconds ago are taken as still being copied and wait. Files from the menu and the window are taken at once.
 - Names starting with a dot, and single files other than `.cu`, are ignored and stay in the inbox.
 - Accepted files move from the inbox to the result folder.
 
@@ -264,7 +294,8 @@ A result folder holds `build.log` (build log), `run.log` (program output), `resu
 
 | Item | Value |
 |---|---|
-| Waiting when busy | While the 1-minute load average is 6 or more, for up to 10 minutes |
+| Waiting when busy | While the 1-minute load average is 6 or more, for up to 10 minutes. The load of GohanKuuda's own last jobs does not count |
+| Programs converted before | They wait only when the load reaches the larger of 6 and the number of CPU threads, and even then they start if at least 40% of the CPU is free |
 | Priority of the computation | Low (nice 10) |
 | Build limit | 300 seconds |
 | Run limit | 60 seconds by default, 1 to 86400 seconds |
@@ -272,7 +303,7 @@ A result folder holds `build.log` (build log), `run.log` (program output), `resu
 ### Main memory
 
 ```text
-usable = free memory - the larger of 2 GiB and 1/8 of main memory
+usable = free memory - the larger of 2 GiB and 1/8 of main memory (but at most 1/4 of main memory)
 cap    = the smaller of usable and the room on the disk
 budget = the smaller of the chosen amount and the cap
 ```
@@ -297,6 +328,16 @@ budget = the smaller of the chosen amount and the cap
 | `clean_days` | `auto`, 0 to 3650 | Deletion of intermediate files: by free disk space, or older than this many days. 0 never deletes them automatically |
 
 Without a settings file, jobs run on the GPU for up to 60 seconds, the main memory budget is automatic, pseudo VRAM is off and `clean_days` is `auto`.
+
+### Using a converted program again
+
+Converting takes about 10 seconds, so finished programs are kept in `programs/` and used the next time the same `.cu` file runs.
+
+- A kept program is used only if the content and name of the `.cu` file, the converter, the runtime and the headers all have the same hash values (SHA-256). If any of them has changed, the file is converted again.
+- The hash value of the kept program itself is checked before it is used.
+- This covers programs made of one `.cu` file. Programs that include other files with `"…"`, or that use `__DATE__` and the like, are converted every time.
+- At most 24 programs are kept; the ones not used for the longest time are deleted first. The built-in computations are put back when the app starts.
+- When a kept program was used, `result.txt` says `build_kept=1`.
 
 ### Cleanup of intermediate files
 
@@ -335,9 +376,10 @@ Limits set in the menu also apply to the job that is running.
 - A new value counts after it has stayed the same for 2 seconds. Small values passed while dragging a slider do not stop the job.
 - If the settings file cannot be read, the previous values stay in force.
 - "Stop the running job" in the menu works while a job is waiting, building or running. The job's name is written to `stop_job`, and only that job is stopped.
-- To stop, the program is asked to end, and is killed after about 1 second. For the run limit and when the service quits, it is about 5 seconds.
-- **Work already handed to the GPU cannot be taken back.** The GPU stays busy until the running kernel ends. Stopping a job was tested on the CPU only, not on the GPU.
+- To stop, the program is asked to end, and is killed after a while: about 3 seconds when stopped from the menu, about 5 seconds for the run limit and when the service quits, and about 1 second when it is over the memory budget or the pseudo VRAM amount.
+- **Work already handed to the GPU cannot be taken back.** The GPU stays busy until the running kernel ends. Stopping a job was tested mainly on the CPU. On the GPU, only ending the built-in star computation early was tested.
 - Changed values, and the values when a job was stopped, are kept in `result.txt`.
+- When a job for the GPU ran on the CPU, `device_asked` and `device_why` in `result.txt` say what was chosen and why.
 
 ### Verdicts
 
@@ -372,20 +414,78 @@ A service started from the menu ends with the menu. A second one does not run in
 
 | Group | What it does |
 |---|---|
-| Compute | Choose a file and run it, stop the running job, open the last result |
+| Activity display | Four steps: Receive, Convert, Compute, Save |
+| Compute | The small window, test CUDA with a million numbers, the window with buttons, choose a file and run it, stop the running job, open the last result |
 | VRAM and pseudo VRAM (experimental) | Amount slider, location, suggested amount |
 | Details | Use of GPU, memory and disk |
 | Logs and folders | Opens the inbox, results and logs |
 | Settings | Start at login, run limit (60 seconds, 5 minutes, 10 minutes), automatic deletion of unneeded files, language (Japanese, English), advanced |
 | Troubleshooting | Check the files, rebuild status and settings, show the version |
+| Documents | This specification, how to use the app, examples, acknowledgments, license |
 
-- Pause (stop taking jobs) and Quit are at the bottom.
+- Pause (stop taking jobs), Uninstall and Quit are at the bottom.
 - The menu bar shows the used and the chosen amount of pseudo VRAM.
 - The file check compares files with their fingerprints (SHA-256) from the build.
 - The location of pseudo VRAM can be changed during a job. The running job keeps the location it started with, so do not disconnect that disk until the job has finished.
 - When a location is chosen, its write speed is measured with up to 128 MiB for about 2 seconds.
 - Pseudo VRAM is off at first.
 - Until a language is chosen, the menu is in Japanese on a Mac set to Japanese and in English otherwise.
+
+### The window with buttons
+
+It appears when the app's icon is opened. It does not appear when the app starts at login.
+
+- Buttons run the four built-in computations and the `.cu` files you add. The output and the picture appear in the same window.
+- The star computation shows a moving picture and the number of pulls computed per second, with the values of the GPU and the CPU side by side. It ends after 30 seconds.
+- When you add a `.cu` file, its name, its place and a warning are shown once. A copy that has changed since then is not run.
+- The service goes on after the window is closed.
+
+### Small window
+
+While the service is there, a small window called "GohanKuuda at work" is shown. It hides while the window with buttons is open.
+
+- The text at the top is the present state and, during a computation, the name of the CUDA function (kernel) at work.
+- The graph is the GPU use of the whole Mac in the last two minutes. The times when a CUDA program computed are colored (green: GPU, blue: CPU). Computations shorter than a second are colored from the time in their result.
+- "Test CUDA with a Million Numbers" runs the built-in `sample_small.cu`. It multiplies each of 1,048,576 numbers by 3, adds its index, and compares every answer with the one from the CPU.
+- Once closed, it stays closed. Choose "Show the small window" from the menu to see it again.
+
+### Activity display
+
+Four steps are shown at the top of the window and of the menu.
+
+| Step | Content |
+|---|---|
+| 1 Receive | Accepts a `.cu` file. While the service is ready, this step is lit faintly |
+| 2 Convert | Makes a program that runs on a Mac. Waiting until the Mac is less busy is shown here too |
+| 3 Compute | Runs on the GPU or the CPU. The GPU check is shown here too |
+| 4 Save | Keeps the result in a folder. Shown for about 6 seconds after the end |
+
+Green means working, blue the CPU, orange waiting or stopped by you, and red the step that failed.
+
+### Opening a .cu file
+
+When a `.cu` file is opened with GohanKuuda in the Finder, it asks whether to run it on the GPU, to run it on the CPU, or to cancel. Nothing runs before you answer.
+
+### Putting the app in the Applications folder
+
+- When the app is opened from another place, it offers once for each version to install itself in the Applications folder. The unpacked app stays where it is.
+- An earlier version goes to the Trash after you confirm. The settings and results stay.
+- If an administrator installed the earlier version, macOS asks for a password. GohanKuuda does not receive it.
+
+### Uninstalling
+
+"Uninstall GohanKuuda…" moves these to the Trash in one folder.
+
+| Item | What happens |
+|---|---|
+| The app, its parts, converted programs, login items, caches | Moved to the Trash |
+| Results, settings, added `.cu` files | Moved to the Trash only if you check the box |
+| Copies of the app in other places, files that GohanKuuda did not make | Stay |
+
+When the app has been put in the Trash, the cleanup helper waits about 20 seconds and then asks once whether to clean up the rest.
+
+- The helper runs when something changes at the app's place and when you log in, and ends after it has looked. It is not running all the time.
+- It does not ask when another version was put in, when the app was moved elsewhere, or when the disk with the app was disconnected.
 
 ## 8. Environment variables
 
@@ -420,7 +520,8 @@ For running programs on their own. For its jobs, the service sets the device, th
 - **Disk:** the chosen amount, the room to keep and the chosen disk are checked at every pseudo VRAM request.
 - **User settings:** the record of the chosen disk is kept in a folder only the user can write to.
 - **Inbox files:** names are never read as commands. However, a `.cu` file put in the inbox is built and run. **Do not put in files you do not know.** Computations are not sandboxed.
-- **Network:** the parts of GohanKuuda do not send computations anywhere. What a program you run does is up to that program.
+- **Added buttons:** a `.cu` file whose hash value has changed since it was added is not run.
+- **Network:** the parts of GohanKuuda do not send computations anywhere. Links in "Documents" open in your usual browser, and only when you choose them. What a program you run does is up to that program.
 
 ## 10. Limits and what is not checked
 
@@ -443,17 +544,19 @@ For running programs on their own. For its jobs, the service sets the device, th
 | 169 public NVIDIA samples (CPU) | 145 passed, 24 do not pass |
 | 128 of those samples (GPU) | Passed. Samples that might hang the GPU were not run |
 | 604 small tests (GPU) | Passed |
+| The four built-in computations (MacBook CPU and GPU) | Finished correctly, also without developer tools |
+| 1 GiB of pseudo VRAM (MacBook CPU and GPU) | Four blocks of 256 MiB were used, and all values were correct |
 | 32 GiB of pseudo VRAM (iMac GPU) | 64 blocks of 512 MiB were allocated, the 65th was refused, and part of the data was read back. Writing to all of it was not tested |
 | Choosing another location during a run (iMac CPU and GPU) | The running program kept its location and finished correctly. It used two blocks of 300 MB |
 | Cleanup during builds (CPU, two Macs) | 22 builds finished correctly while 132 intermediate files were deleted |
 
-The machines were an iMac (21.5-inch, 2015, Intel Iris Pro 6200, macOS 15.8.2 (24H225) on OCLP) and a MacBook (AMD Radeon R9 M370X). Pseudo VRAM was tested on the iMac only.
+The machines were an iMac (21.5-inch, 2015, Intel Iris Pro 6200, macOS 15.8.2 (24H225) on OCLP) and a MacBook (AMD Radeon R9 M370X, macOS 14.8.9).
 
 **Not checked**
 
-- Apple silicon Macs
-- The 169 samples with the exact version in this repository
-- Stopping a job while it computes on the GPU
+- Macs with macOS 10.13 to 13, and Apple silicon Macs
+- The 169 samples with the exact converter in this app
+- Stopping a long-running kernel while it computes on the GPU
 - Every use and every value of the functions listed above
 - Every combination of the options and environment variables
 

@@ -22,7 +22,7 @@ It runs computations written in the style of CUDA on a Mac's GPU (Metal) or CPU.
    - macOS 14 or earlier: right-click the app, choose "Open", and click "Open" again.
 3. The app offers to install itself in the Applications folder. Then a window opens and a built-in computation (moving stars) starts.
 
-The four built-in computations run at once. To run your own `.cu` files, you also need Apple's developer tools.
+The four built-in computations are ready to use. To run your own `.cu` files, you also need Apple's developer tools.
 You can also [build the app yourself](#build) from the source on this page.
 
 ## What it does

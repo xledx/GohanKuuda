@@ -87,7 +87,7 @@ CUDA 形式で書かれた計算を、Mac の GPU（Metal）または CPU で実
 
 | 機種 | GPU | 状態 |
 |---|---|---|
-| iMac（21.5 インチ、2015 年モデル、Intel Core i7、OCLP 上の macOS 15.8.2（24H225）） | Intel Iris Pro 6200 | 試験済み（GPU は v6.27 まで） |
+| iMac（21.5 インチ、2015 年モデル、Intel Core i7、OCLP 上の macOS 15.8.2（24H225）） | Intel Iris Pro 6200 | 試験済み |
 | MacBook（Intel、macOS 14.8.9） | AMD Radeon R9 M370X | 試験済み |
 | macOS 10.13 〜 13 の Mac | — | **未試験** |
 | Apple シリコン搭載の Mac | — | **未試験**（Rosetta で動く見込み） |

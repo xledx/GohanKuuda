@@ -88,7 +88,7 @@ The programs for these videos are not included in this repository. The videos ar
 
 | Machine | GPU | State |
 |---|---|---|
-| iMac (21.5-inch, 2015, Intel Core i7, macOS 15.8.2 (24H225) on OCLP) | Intel Iris Pro 6200 | tested (GPU up to v6.27) |
+| iMac (21.5-inch, 2015, Intel Core i7, macOS 15.8.2 (24H225) on OCLP) | Intel Iris Pro 6200 | tested |
 | MacBook (Intel, macOS 14.8.9) | AMD Radeon R9 M370X | tested |
 | Macs with macOS 10.13 to 13 | — | **not tested** |
 | Apple silicon Macs | — | **not tested** (expected to run through Rosetta) |

@@ -66,6 +66,9 @@ static std::string choose(const Place& p, const std::string& root = support()) {
     if (had) rename(old.c_str(), rec.c_str());
     return "record: " + why;
 }
+// v6.22: the folder of the chosen disk is made again when somebody has removed it. Without it the service runs jobs with no pseudo VRAM while the menu
+// bar goes on showing "0 / 4 G". Only the folder that choose() makes, and only on the disk that is on record; mkdir does not make a missing disk's place.
+static void again(const std::string& dir, const std::string& root = support()) { const std::string m = saved("mount", root); if (!m.empty() && dir == folder(m)) mkdir(dir.c_str(), 0700); }
 // Write speed of a folder's disk in bytes per second (0 = not known): up to 128 MiB past the file cache, at most about 2 s.
 static double writeSpeed(const std::string& dir) {
     std::string t = dir + "/.speed-" + std::to_string(getpid()); int fd = open(t.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600); if (fd < 0) return 0;

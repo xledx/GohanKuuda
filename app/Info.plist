@@ -2,23 +2,67 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeIconFile</key>
+			<string>GohanKuuda</string>
+			<key>CFBundleTypeName</key>
+			<string>CUDA source</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Default</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>local.gohankuuda.cuda-source</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>GohanKuuda</string>
 	<key>CFBundleIconFile</key>
 	<string>GohanKuuda</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.imac.gohankuuda.menu</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ja</string>
+	</array>
 	<key>CFBundleName</key>
 	<string>GohanKuuda</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>6.17</string>
+	<string>6.28</string>
 	<key>CFBundleVersion</key>
-	<string>20</string>
+	<string>31</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>14.0</string>
+	<string>10.13</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.source-code</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>CUDA source</string>
+			<key>UTTypeIdentifier</key>
+			<string>local.gohankuuda.cuda-source</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>cu</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 </dict>
 </plist>

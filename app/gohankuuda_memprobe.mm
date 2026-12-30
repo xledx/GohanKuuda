@@ -10,10 +10,12 @@
 int main() {
     @autoreleasepool {
         id<MTLDevice> d = MTLCreateSystemDefaultDevice();
-        if (!d) { std::puts("gpu_name=none"); return 1; }
+        if (!d) d = [MTLCopyAllDevices() firstObject];   // v6.23: as the programs do (s2c_gpu_select.h). There may be no default one, without a screen for example
+        if (!d) { std::puts("gpu_name=none"); return 0; }   // v6.23: the service reads this too
         std::printf("gpu_name=%s\n", d.name.UTF8String);
         std::printf("gpu_working_set=%llu\n", (unsigned long long)d.recommendedMaxWorkingSetSize);
-        std::printf("gpu_max_buffer=%llu\n", (unsigned long long)d.maxBufferLength);
+        NSUInteger most = NSUInteger(1) << 30; if (@available(macOS 10.14, *)) most = d.maxBufferLength;   // v6.23: macOS 10.13 does not say; 1 GiB is its limit
+        std::printf("gpu_max_buffer=%llu\n", (unsigned long long)most);
         BOOL unified = NO;
         if (@available(macOS 10.15, *)) unified = d.hasUnifiedMemory;
         std::printf("gpu_unified=%d\ngpu_low_power=%d\ngpu_removable=%d\n", int(unified), int(d.isLowPower), int(d.isRemovable));

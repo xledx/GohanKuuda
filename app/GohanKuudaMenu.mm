@@ -19,6 +19,7 @@
 #include <fstream>
 #include <CommonCrypto/CommonDigest.h>   // v6.7: sha256 for the file check
 #include "ResourceStatus.h"   // the shared monitor's rules (copied from monitor/ by build.sh)
+#include "Older.h"        // v6.23
 #include "DiskPlaces.h"   // v6.10: where the memory kept on disk goes
 
 static NSString* gRoot;   // the folder that holds the app, the service, inbox/, outbox/
@@ -29,13 +30,17 @@ static NSURL* gRootRef; static NSString* gAppName;
 static NSURL* gAppRef; static NSString* gBundleId;   // gBundleId: this app's bundle identifier, read at launch
 static NSString* const kAgentLabel = @"local.imac.gohankuuda.menu";
 // Shown in the menu so both Macs can see which version runs. Same as Info.plist.
-static NSString* const kVersion = @"v6.17（2026-12-28。途中のファイルの上限を、ディスクの空きから自動で計算）";
+static NSString* const kVersion = @"v6.28（2026-12-30。CUDA が動いている様子を、小さな画面に表示）";
 using KV = std::map<std::string, std::string>;
+// v6.18: for work that may open an alert. An alert inside a block of the main queue holds that queue until it is answered, and the
+// signals that end the app (applicationDidFinishLaunching) wait on the same queue. A block of the run loop does not hold it.
+static void later(void (^b)(void)) { CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, b); CFRunLoopWakeUp(CFRunLoopGetMain()); }
 static KV readKV(NSString* path) {
     KV m; std::ifstream f(path.fileSystemRepresentation); std::string line;
     while (std::getline(f, line)) { auto eq = line.find('='); if (eq != std::string::npos) m[line.substr(0, eq)] = line.substr(eq + 1); }
     return m;
 }
+static NSString* gKit;   // v6.20: the folder in the app with the service and the engine, nil when they lie next to the app
 static NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()] ?: @""; }
 static NSString* sub(NSString* a) { return [gRoot stringByAppendingPathComponent:a]; }
 static NSString* agentPath() { return [NSHomeDirectory() stringByAppendingFormat:@"/Library/LaunchAgents/%@.plist", kAgentLabel]; }
@@ -48,7 +53,96 @@ static NSDictionary<NSString*, NSString*>* englishTable() {
     static NSDictionary<NSString*, NSString*>* t; static dispatch_once_t once;
     dispatch_once(&once, ^{ t = @{
         @"不明": @"unknown",
-        @"v6.17（2026-12-28。途中のファイルの上限を、ディスクの空きから自動で計算）": @"v6.17 (2026-12-28: the limit for leftover files is worked out from the free disk space)",
+        @"v6.28（2026-12-30。CUDA が動いている様子を、小さな画面に表示）": @"v6.28 (2026-12-30: a small window shows CUDA at work)",
+        // v6.28: the small window (Pulse.h) and the menu bar
+        @"GohanKuuda の動き（実験用）": @"GohanKuuda at work (experimental)", @"CUDA で 100 万個の計算を試す": @"Test CUDA with a Million Numbers", @"計算ボタン…": @"Run with a Button…", @"CUDA のプログラム（sample_small.cu）を、今すぐ動かします。1,048,576 個の数を、それぞれ 3 倍して番号を足し、CPU で計算した答えと一つずつ比べます": @"Runs a CUDA program (sample_small.cu) now. It multiplies each of 1,048,576 numbers by 3, adds its index, and compares every answer with the one from the CPU", @"試した計算：数を 3 倍して番号を足す（sample_small.cu）": @"Tested: each number × 3 + its index (sample_small.cu)",
+        @"最後の計算：%@　%@、%@、%@　%@": @"Last run: %@  %@, %@, %@  %@", @"1 秒未満": @"under 1 s", @"%ld 秒": @"%ld s", @"起動しています…": @"Starting…", @"✓ 完了": @"✓ finished", @"途中で停止": @"stopped", @"! 失敗": @"! failed", @"最後の計算：まだありません": @"Last run: none yet",
+        @"CUDA（GPU）": @"CUDA (GPU)", @"CUDA（CPU）": @"CUDA (CPU)", @"線：GPU 使用率（取得できません）": @"Line: GPU use (unavailable)", @"線：GPU 使用率（Mac 全体）%d%%": @"Line: GPU use (whole Mac) %d%%",
+        @"待機中です。今は計算していません": @"Ready. Nothing is computing now", @".cu を渡すと計算が始まります。起動してから %d 回": @"Give it a .cu file to compute. Runs since the start: %d", @"%@ で計算しています（%d 秒）": @"Computing on the %@ (%d s)",
+        @"CUDA の関数「%@」を実行中（%@）": @"CUDA function “%@” is running (%@)", @"CUDA のプログラム「%@」を実行中": @"CUDA program “%@” is running", @"100 万個を計算して、答えを比べています…": @"Computing a million numbers and comparing the answers…", @"計算が終わりました": @"Finished", @"計算できませんでした": @"It could not be computed",
+        @"✓ 1,048,576 個の答えが、すべて正しい（%@、%@）": @"✓ All 1,048,576 answers are right (%@, %@)", @"! 確かめられませんでした（%@）：%@": @"! The check failed (%@): %@", @"答えが違いました": @"some answers are wrong", @"計算が始まりませんでした": @"it did not start",
+        @"CUDA方式 GPU計算中": @"CUDA-style: GPU computing", @"CUDA方式 CPU計算中": @"CUDA-style: CPU computing", @"CUDA方式 比較中": @"CUDA-style: comparing", @"CUDA方式 待機中": @"CUDA-style: ready", @"CUDA方式 ✓ 完了": @"CUDA-style: ✓ finished", @"CUDA方式 ! 失敗": @"CUDA-style: ! failed", @"空き待ち": @"Waiting: Mac busy",
+        @"　CUDA で 100 万個の計算を試す": @"  Test CUDA with a million numbers", @"　小さな画面で動きを見る": @"  Show the small window",
+        @"GohanKuuda の状態です。実験用の CUDA 方式で、NVIDIA の CUDA ではありません": @"The state of GohanKuuda. An experimental CUDA-style mode, not NVIDIA CUDA",
+        @"説明と資料…": @"Documents…", @"GohanKuuda：説明と資料": @"GohanKuuda: documents", @"（%@）": @" (%@)", @"はじめに": @"Start", @"計算例と映像": @"Examples", @"仕様書": @"Specification", @"謝辞": @"Thanks", @"使用条件": @"License",
+        @"戻る": @"Back", @"この文書を保存…": @"Save This Document…", @"GitHub のページを開く": @"Open the GitHub Page", @"いつものブラウザーで開きます": @"Opens in your usual browser", @"保存できませんでした": @"It could not be saved",
+        @"文書が見つかりません。アプリを入れ直してください。": @"The documents are missing. Please install the app again.", @"ヘルプ": @"Help", @"検索…": @"Find…", @"次を検索": @"Find Next",
+        @"GohanKuuda がゴミ箱に入りました。残りも片づけますか？": @"GohanKuuda is in the Trash. Clean up the rest too?", @"GohanKuuda が見つかりません。残りを片づけますか？": @"GohanKuuda is gone. Clean up the rest?",
+        @"計算用の部品、ログイン時の起動の設定、キャッシュが、この Mac に残っています。「片づける」を押すと、一つのフォルダーにまとめてゴミ箱に入れます。ゴミ箱を空にするまでは、元に戻せます。": @"Its engine, its login item and its caches are still on this Mac. Clean Up puts them in the Trash, in one folder. You can put them back until the Trash is emptied.",
+        @"別の版に入れ替えている途中なら、「残しておく」を押してください。": @"If you are about to put in another version, click Keep.",
+        @"GPU と CPU": @"GPU and CPU", @"CUDA のプログラム（.cu）を、NVIDIA の GPU の代わりに、この Mac の CPU で計算します（実験用）": @"Runs CUDA programs (.cu) on this Mac's CPU instead of an NVIDIA GPU (experimental)",
+        @"CUDA のプログラム（.cu）を、NVIDIA の GPU の代わりに、この Mac の GPU（%@）で計算します（実験用）": @"Runs CUDA programs (.cu) on this Mac's GPU (%@) instead of an NVIDIA GPU (experimental)",
+        @"一時停止中です。再開すると、.cu を受け付けます": @"Paused. Resume to accept .cu files", @"常駐が停止しています。.cu は動きません": @"The service has stopped. .cu files do not run", @"%@ は、この Mac の空きを待っています": @"%@ is waiting until this Mac is less busy",
+        @"この GPU で正しく計算できるかを確かめています（最初の一回だけ）": @"Checking that this GPU computes correctly (the first time only)", @"%@ を、この Mac で動く形に変換しています": @"Converting %@ into a form that runs on this Mac",
+        @"%@ を、%@ で計算しています（%d 秒）": @"Computing %@ on the %@ (%d s)", @"%@ は、最後まで計算できませんでした。理由は結果にあります": @"%@ did not finish. The result says why", @"%@ の計算が終わり、結果を保存しました": @"%@ has finished, and its result is saved", @"%@ を、途中で止めました": @"%@ was stopped before it finished", @"%@ は、計算を始められませんでした。理由は結果にあります": @"%@ could not start. The result says why",
+        @"%d 件の .cu を受け取りました": @"Received .cu files: %d", @"受付中です。.cu のファイルを渡すと、すぐに計算します": @"Ready. Give it a .cu file, and it computes at once",
+        @"受け取る": @"Receive", @"変換する": @"Convert", @"計算する": @"Compute", @"保存する": @"Save", @".cu ファイル": @".cu file", @"この Mac 用に": @"for this Mac", @"結果": @"result",
+        @"片づける": @"Clean Up", @"残しておく": @"Keep", @"残りを片づけました": @"The rest has been cleaned up", @"残りを片づけました。一部は残っています": @"The rest has been cleaned up, except for some items", @"片づけていません": @"Not cleaned up",
+        @"計算が終わりません。次のログインのときに、もう一度お尋ねします。": @"A calculation does not end. You will be asked again at the next login.",
+        @"GohanKuuda を取り除く…": @"Uninstall GohanKuuda…", @"GohanKuuda を、この Mac から取り除きますか？": @"Uninstall GohanKuuda from this Mac?", @"ゴミ箱に入れる": @"Move to Trash",
+        @"アプリ、計算用の部品、ログイン時の起動の設定、キャッシュを、一つのフォルダーにまとめてゴミ箱に入れます。ゴミ箱を空にするまでは、元に戻せます。": @"The app, its engine, its login item and its caches go to the Trash in one folder. They can be put back until you empty the Trash.",
+        @"実行中の計算は、止まります。": @"The job that is running will be stopped.", @"計算の結果（%lu 件）と設定も、ゴミ箱に入れる": @"Also move the results (%lu) and the settings to the Trash",
+        @"アプリは管理者が入れた物なので、このあと macOS がパスワードを尋ねます。パスワードは macOS だけが受け取り、GohanKuuda には渡りません。": @"An administrator installed the app, so macOS will ask for a password next. Only macOS receives the password; GohanKuuda never sees it.",
+        @"GohanKuuda を、この Mac から取り除きます。": @"GohanKuuda wants to uninstall itself from this Mac.", @"取り除いていません": @"GohanKuuda was not uninstalled", @"何も変えていません。\n理由：%@": @"Nothing was changed.\nReason: %@",
+        @"計算が終わりません。少し待ってから、もう一度試してください。": @"A job has not ended yet. Please wait a moment and try again.",
+        @"GohanKuuda を取り除きました": @"GohanKuuda was uninstalled", @"GohanKuuda を取り除きました。一部は残っています": @"GohanKuuda was uninstalled, but some items are left",
+        @"取り除いた物は、ゴミ箱の「取り除いた GohanKuuda」で始まるフォルダーに、まとめてあります。元の場所の一覧も入っています。": @"Everything is in the Trash, in a folder whose name begins with “Uninstalled GohanKuuda”. A list in it says where each item was.",
+        @"ゴミ箱に入れられなかったので、次の場所にまとめました。\n%@": @"The items could not be moved to the Trash. They are collected here:\n%@", @"計算の結果と設定は、残してあります。もう一度入れると、続きから使えます。": @"Your results and settings were kept. If you install GohanKuuda again, you can go on from there.",
+        @"取り除けなかった物": @"Items that could not be removed", @"ほかの場所にある写しには、触れていません。": @"Copies in other places were not touched.", @"（ほか %lu 個）": @"(and %lu more)", @"アプリのあるフォルダーを変える権限が、このアカウントにありません。管理者のアカウントで取り除いてください。": @"This account may not change the folder that holds the app. Please uninstall GohanKuuda from an administrator account.",
+        @"取り除いた GohanKuuda %@": @"Uninstalled GohanKuuda %@", @"ログイン時の起動": @"Login item", @"常駐と計算用の部品": @"Service and engine", @"キャッシュ": @"Caches", @"取り除いた物の一覧.txt": @"List of items.txt",
+        @"GohanKuuda が、次の場所から取り除いた物です。\nアプリを「アプリケーション」フォルダーに戻して開くと、部品は自動で作り直されます。\nほかの物は、同じ場所に戻すと元どおりになります。": @"GohanKuuda removed these items from the places below.\nIf you put the app back in the Applications folder and open it, it makes its parts again by itself.\nTo restore anything else, put it back in the same place.",
+        @"　GPU（この Mac では使えません。代わりに CPU で計算します）": @"  GPU (cannot be used on this Mac; jobs run on the CPU)", @"　理由：%@": @"  Reason: %@", @"　GPU をもう一度確かめる": @"  Check the GPU again",
+        @"Metal に対応した GPU がありません": @"There is no GPU that supports Metal", @"試しの計算の答えが違いました": @"A test calculation gave wrong answers", @"試しの計算が時間内に終わりませんでした": @"A test calculation did not finish in time",
+        @"試しの計算が、GPU で動きませんでした": @"A test calculation did not run on the GPU", @"試しの計算の途中で、Mac かアプリが止まりました": @"The Mac or the app stopped during a test calculation",
+        @"GPU：この Mac では使えません（%@）。代わりに CPU で計算します": @"GPU: cannot be used on this Mac (%@). Jobs run on the CPU instead", @"この Mac の GPU は使えないので、CPU で計算します。": @"This Mac's GPU cannot be used, so the CPU computes.",
+        @"この GPU で正しく計算できるかを確かめています（最初の一回だけ）…": @"Checking that this GPU computes right (only the first time)…",
+        @"「アプリケーション」に入れて使いますか？": @"Install GohanKuuda in the Applications folder?", @"入れる": @"Install", @"入れずに使う": @"Use Without Installing",
+        @"「アプリケーション」フォルダーに入れると、次からはそこから開けます。展開したファイルは、そのまま残ります。": @"From then on, you can open it from the Applications folder. The unpacked file stays where it is.",
+        @"入っている %@ を、新しい %@ に替えますか？": @"Replace version %@ with the new version %@?", @"替える": @"Replace", @"替えずに使う": @"Use Without Replacing",
+        @"「アプリケーション」フォルダーの前の版は、ゴミ箱に移します。設定と計算の結果は、そのまま残ります。": @"The earlier version in the Applications folder goes to the Trash. Your settings and results stay as they are.",
+        @"前の版は管理者が入れた物なので、このあと macOS がパスワードを尋ねます。パスワードは macOS だけが受け取り、GohanKuuda には渡りません。": @"An administrator installed the earlier version, so macOS will ask for a password next. Only macOS receives the password; GohanKuuda never sees it.",
+        @"GohanKuuda の前の版を、新しい版に替えます。": @"GohanKuuda wants to replace its earlier version with the new one.",
+        @"パスワードの入力が取り消されました。": @"The password request was cancelled.", @"管理者の許可を受けられませんでした。（%@）": @"Administrator permission was not given. (%@)",
+        @"まだ %@ のままです。%@ には替わっていません": @"Version %@ is still installed. It has not been replaced with %@", @"まだ「アプリケーション」に入っていません": @"GohanKuuda is not in the Applications folder yet",
+        @"理由：%@\n\n「Finder で入れる」を押すと、必要な窓を開き、手順を出します。": @"Reason: %@\n\nPress \"Use the Finder\" to open the windows you need and see the steps.",
+        @"もう一度": @"Try Again", @"Finder で入れる": @"Use the Finder", @"やめる": @"Cancel", @"Finder で「アプリケーション」に入れてください": @"Install GohanKuuda with the Finder",
+        @"1. Finder で選ばれている GohanKuuda を、「アプリケーション」の窓まで引っ張って、離します。\n2.「置き換える」と出たら、押します。\n3. パスワードを尋ねられたら、入れます。\n\n入ると、この表示は自動で閉じて、新しい版が開きます。": @"1. Drag GohanKuuda, which is selected in the Finder, to the Applications window and let go.\n2. If you see Replace, click it.\n3. If you are asked for a password, enter it.\n\nWhen the copy is finished, this message closes by itself and the new version opens.",
+        @"%@ は、もう「アプリケーション」に入っています": @"Version %@ is already installed", @"もっと新しい %@ が、「アプリケーション」に入っています": @"A newer version, %@, is already installed",
+        @"今開いたのは、展開したファイルのほうです。入れ直す必要はありません。": @"You have opened the unpacked file. There is no need to install it again.", @"今開いたのは、古いほうの %@ です。": @"The copy you have opened is the older version, %@.",
+        @"（中身が違います）": @" (with other contents)", @"前の版のまま": @"Keep the Earlier Version", @"前の版は、いま動いています。替えるときに終了し、実行中の計算があれば止まります。": @"The earlier version is running now. If you replace it, it quits, and any job that is running stops.",
+        @"入っているほうを開く": @"Open Installed Version", @"今開いたほうを使う": @"Use This Copy",
+        @"同じ名前の別のアプリが入っています。": @"There is another app with the same name.", @"もっと新しい版が入っています。": @"A newer version is there already.", @"前の版を置き換える権限がありません。": @"You are not allowed to replace the earlier version.",
+        @"先に「アプリケーション」へ入れてください": @"Please move it to Applications first", @"今の場所は macOS の一時的な場所なので、次のログインのときに見つけられません。Finder で、GohanKuuda を「アプリケーション」フォルダーへ入れてから、開き直してください。": @"macOS runs it from a temporary place now, which cannot be found at the next login. Drag GohanKuuda to the Applications folder in the Finder, and open it again.",
+        @"8,192 個の星": @"8,192 stars", @"窓を開いたら、すぐに動かす": @"Run when this window opens", @"GohanKuuda 実行中": @"GohanKuuda is running", @"GohanKuuda を動かす": @"Run GohanKuuda", @"始めています…": @"Starting…",
+        @"8,192 個の星が、たがいに引き合う力を計算します。30 秒で終わります。もう一度押すと、途中で止まります": @"Computes how 8,192 stars pull on each other. It ends after 30 seconds, or when you press again",
+        @"毎秒 %@回": @"%@a second", @"計測中": @"measuring", @"まだ計測していません": @"not measured yet", @"8,192 個の星が、たがいに引き合う力を %@ で計算しています。1 コマで %@回（残り %.0f 秒）": @"8,192 stars pull on each other, computed on the %@: %@pulls for each frame (%.0f s left)",
+        @"%@ に切り替えて動かすと、速さを比べられます。": @"Run it on the %@ too to compare the speeds.", @"GPU は CPU の %.1f 倍の速さです。": @"The GPU is %.1f times as fast as the CPU.", @"CPU は GPU の %.1f 倍の速さです。": @"The CPU is %.1f times as fast as the GPU.",
+        @"初めてなので、プログラムに変換しています（10 秒ほど。次からは、すぐに動きます）": @"Building the program for the first time (about 10 seconds; next time it starts at once)", @"ほかの計算が終わるのを待っています…": @"Waiting for another job to end…", @"%@ が %.0f 秒間に、%@回の引力を計算しました。%@": @"The %@ computed for %.0f seconds: %@pulls. %@",
+        @"GohanKuuda について": @"About GohanKuuda", @"GohanKuuda を隠す": @"Hide GohanKuuda", @"GohanKuuda を終了（常駐も終わります）": @"Quit GohanKuuda (ends the service too)", @"ファイル": @"File", @"編集": @"Edit", @"窓を閉じる（常駐は続きます）": @"Close the Window (the service goes on)", @"コピー": @"Copy", @"すべてを選択": @"Select All",
+        @"別の場所の GohanKuuda が動いています": @"Another copy of GohanKuuda is running", @"動いている物：%@\n今開いた物：%@\n\n二つを同時に使うことはできません。切り替えると、動いているほうの計算は停止します。": @"Running: %@\nJust opened: %@\n\nThe two cannot be used together. If you switch, a job of the running copy is stopped.", @"こちらに切り替える": @"Switch to This Copy", @"そのまま": @"Leave It",
+        @"GohanKuuda を準備できませんでした": @"GohanKuuda could not be prepared", @"もう一方の GohanKuuda が終了しませんでした。": @"The other copy did not end.",
+        @"　計算ボタン…": @"  Run with a button…", @"GohanKuuda：計算ボタン（実験用）": @"GohanKuuda: run with a button (experimental)",
+        @"小さい計算（約 100 万個）": @"Small computation (a million)", @"絵を描く（1920 × 1080）": @"Draw a picture (1920 × 1080)", @"約 100 万個の答えが、すべて正しいことを確かめました。": @"About a million answers were checked, and all are correct.",
+        @"組み込みの計算": @"Built in", @"追加した .cu": @"Added .cu files", @"このボタンを外す": @"Remove this button", @"外す": @"Remove", @".cu を追加…": @"Add a .cu file…", @"停止": @"Stop", @"結果のフォルダーを開く": @"Open the result folder",
+        @"ボタンを押すと、ここに結果が出ます。": @"Press a button. The result appears here.", @"順番を待っています…": @"Waiting for its turn…", @"停止しています…": @"Stopping…", @"計算しています…": @"Computing…", @"プログラムへの変換に失敗しました。下の文に理由があります": @"building the program failed; the reason is below",
+        @"変換に使う Xcode が、この Mac に見つかりません。組み込みの計算は、Xcode がなくても動きます": @"Xcode, which builds .cu files, was not found on this Mac. The built-in programs run without it",
+        @"メモリーの空きが足りないため、実行していません": @"not run: not enough free memory", @"ディスクの空きが足りないため、実行していません": @"not run: not enough free disk space", @"常駐プログラムが終了したため、途中で止まりました": @"interrupted: the service ended", @"プログラムが、終了の番号 %@ で終わりました": @"the program ended with exit value %@", @"ほかのアプリで Mac が混んでいるため、空くのを待っています…（長くて 10 分ほど）": @"This Mac is busy with other apps. Waiting until it is free… (10 minutes at most)",
+        @"準備しています…（プログラムへの変換に、10 秒ほどかかります）": @"Preparing… (building the program takes about 10 seconds)", @"計算が取り消されました。": @"The computation was cancelled.",
+        @"一時停止中です。メニューの「再開」を選択すると使えます。": @"GohanKuuda is paused. Choose Resume in the menu to use the buttons.", @"常駐プログラムが停止しているため、使えません。": @"The service has stopped, so the buttons cannot be used.",
+        @"終わりました（%@、計算 %ld 秒）。%@": @"Finished (%@, %ld s). %@", @"停止しました。": @"Stopped.", @"完了しませんでした（%@）：%@": @"Did not finish (%@): %@",
+        @"このボタンは実行できません": @"This button cannot be run", @"「%@」は、追加したあとで中身が変わっています。ボタンを外してから、もう一度追加してください。": @"“%@” has changed since it was added. Remove the button and add the file again.",
+        @"「%@」が見つかりません。ボタンを外してから、もう一度追加してください。": @"“%@” was not found. Remove the button and add the file again.",
+        @"ボタンにする .cu ファイルを選択してください（元のファイルは変わりません）": @"Choose the .cu files to turn into buttons (the files themselves do not change)",
+        @"%@（この名前は使えません）": @"%@ (this name cannot be used)", @"%@（同じ名前のボタンがあります）": @"%@ (there is a button with the same name)", @"%@（ボタンは 100 個までです）": @"%@ (100 buttons at most)",
+        @"%@（確認している間に、中身が変わりました）": @"%@ (it changed while the question was open)", @"%@（登録を保存できませんでした）": @"%@ (the list could not be saved)", @"「%@」をボタンに追加しますか？": @"Add “%@” as a button?", @"追加する": @"Add", @"追加できなかったものがあります": @"Some files could not be added",
+        @".cu ファイルは、この Mac の上で動くプログラムです。追加すると、次からは確認なしで、ボタンを押すだけで実行します。内容が分からない場合は「キャンセル」を選択してください。": @"A .cu file is a program that runs on this Mac. Once added, a press of its button runs it without asking again. If you do not know what is in it, choose Cancel.",
+        @"「%@」のボタンを外しますか？": @"Remove the button “%@”?", @"アプリの中の写しをゴミ箱に入れます。元のファイルと、これまでの結果は残ります。": @"The copy inside the app goes to the Trash. The original file and the results stay.",
+        @"「%@」を実行しますか？": @"Run “%@”?", @"%lu 個の .cu ファイルを実行しますか？": @"Run %lu .cu files?",
+        @".cu ファイルは、この Mac の上で動くプログラムです。内容が分からない場合は「キャンセル」を選択してください。": @"A .cu file is a program that runs on this Mac. If you do not know what is in it, choose Cancel.",
+        @"注意：インターネットなど、ほかの場所から入手した可能性があるファイルです。": @"Caution: this may have come from the internet or from somewhere else.",
+        @"一時停止中のため、再開したあとに実行します。": @"GohanKuuda is paused. It will run after you resume.",
+        @"GPU で実行": @"Run on the GPU", @"CPU で実行": @"Run on the CPU",
+        @"%@（.cu ファイルではありません）": @"%@ (not a .cu file)", @"%@（名前が「.」で始まるファイルは実行できません）": @"%@ (names that start with a dot are not run)",
         @"　自動（空きに合わせて削除。標準）": @"　Automatic (fits the free disk space, default)",
         @"たまっている途中のファイル：%@ ／ 上限 %@": @"Leftover files: %@ of at most %@",
         @"たまっている途中のファイル：%@（空きが少ないため、1 時間より前のものは残しません）": @"Leftover files: %@ (the disk is nearly full: only the last hour's are kept)",
@@ -64,7 +158,7 @@ static NSDictionary<NSString*, NSString*>* englishTable() {
         @"本体の内蔵ディスク": @"This Mac's internal disk",
         @"内蔵": @"internal", @"外付け": @"external",
         @"%@（%@、安全な最大量 %@）": @"%@ (%@, safe maximum %@)",
-        @"擬似VRAM %@ / %@": @"pseudo VRAM %@ / %@", @"擬似VRAM（実験用）：使用量 / 設定量": @"Pseudo VRAM (experimental): used / set", @"計算": @"Compute", @"　ファイルを選択して GPU で実行…": @"  Run a file on the GPU…", @"　ファイルを選択して CPU で実行…": @"  Run a file on the CPU…",
+        @"擬似VRAM %@ / %@": @"pseudo VRAM %@ / %@", @"擬似VRAM（実験用）：使用量 / 設定量\n一度に 256 MB 以上を確保する計算だけが使います。使っていない間は 0 です": @"Pseudo VRAM (experimental): used / set\nOnly a program that allocates 256 MB or more at once uses it; it is 0 the rest of the time", @"擬似VRAM を使う（1 GB）": @"Use pseudo VRAM (1 GB)", @"　使うのは、一度に 256 MB 以上を確保する計算だけ（ほかは 0 のまま）": @"  Used only by programs that allocate 256 MB or more at once", @"計算": @"Compute", @"　ファイルを選択して GPU で実行…": @"  Run a file on the GPU…", @"　ファイルを選択して CPU で実行…": @"  Run a file on the CPU…",
         @"　最後の結果を開く": @"  Open the last result", @"VRAM と擬似VRAM（実験用）": @"VRAM and pseudo VRAM (experimental)", @"GohanKuuda（実験用）": @"GohanKuuda (experimental)", @"　推奨量に設定": @"  Use the suggested amount",
         @"詳細情報": @"Details", @"記録とフォルダー": @"Logs and folders", @"設定": @"Settings", @"トラブル対応": @"Troubleshooting", @"　保存先": @"  Location",
         @"擬似VRAM：下の「保存先」を選択すると使用できます": @"Pseudo VRAM: choose a location below to use it", @"擬似VRAM：この保存先は、安全に使用できる空き容量が不足しています": @"Pseudo VRAM: not enough free space at this location to use it safely",
@@ -104,7 +198,6 @@ static NSDictionary<NSString*, NSString*>* englishTable() {
         @"組み立て中": @"Building",
         @"実行中：%@": @"Running: %@",
         @"負荷が下がるまで待機中：%@": @"Waiting for the load to go down: %@",
-        @"待機": @"Waiting",
         @"待機中です。受付フォルダーに .cu を入れると実行します": @"Waiting for jobs. Put a .cu file in the inbox to run it",
         @"状態を読み込めません": @"Cannot read the status",
         @"（時間と量の変更は、約 2 秒後にこの計算にも適用されます。使用量より小さくすると停止します）": @" (changes to the time or amounts also apply to this job after about 2 seconds; an amount below what it uses stops it)",
@@ -112,10 +205,7 @@ static NSDictionary<NSString*, NSString*>* englishTable() {
         @"メモリーの割り当て量を超えたため停止しました": @"stopped: over the memory budget", @"擬似VRAM の量を超えたため停止しました": @"stopped: over the pseudo VRAM amount", @"メニューから停止しました": @"stopped from the menu",
         @"GPUとCPUを比較するプログラムが動作中": @"A program comparing GPU and CPU is running",
         @"GPU方式のプログラムが動作中": @"A GPU program is running",
-        @"GPUとCPUで比較中": @"Comparing GPU and CPU",
-        @"GPU計算中": @"GPU computing",
         @"CPU方式のプログラムが動作中": @"A CPU program is running",
-        @"CPU計算中": @"CPU computing",
         @"待機中": @"Idle",
         @"異常終了：ディスク上のメモリーの読み書きに失敗しました。結果は使用しないでください": @"Abnormal end: reading or writing pseudo VRAM on the disk failed. Do not use the result",
         @"異常終了：プログラムが途中で消失しました。結果は使用しないでください": @"Abnormal end: the program disappeared before finishing. Do not use the result",
@@ -157,6 +247,8 @@ static NSDictionary<NSString*, NSString*>* englishTable() {
         @"起動": @"Start",
         @"キャンセル": @"Cancel",
         @"設定ファイルを作成できませんでした": @"Could not create the settings file",
+        @"…": @"…",
+        @"閉じる": @"Close",
         @"表示言語 ／ Language": @"Language",
         @"ファイルを検査…": @"Check the files…",
         @"状態と設定を再作成…": @"Rebuild status and settings…",
@@ -265,13 +357,17 @@ static NSArray<NSString*>* movedTexts(NSString* now) {
 // it names is no longer there and this app runs from another place, the plist is written again with this place, so that the
 // person's choice to start at login keeps working after the folder was moved. A plist naming an app that still exists (another
 // copy) is left alone. Only the path in ProgramArguments changes.
+// v6.21: when the person chose this copy over another one that was running, the login item follows that choice.
+static BOOL gChosen = NO;
+static BOOL translocated(NSString* p) { return [p containsString:@"/AppTranslocation/"]; }   // v6.22: see Move.h
 static void fixLoginAgentAt(NSString* path, NSString* me) {   // path: the plist; me: this app's path (a test gives its own)
     NSMutableDictionary* pl = [[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy]; if (!pl) return;
+    if (translocated(me)) return;   // v6.22: this place is gone after the next start
     NSArray* args = pl[@"ProgramArguments"];
-    if (![args isKindOfClass:NSArray.class] || args.count != 2 || ![args[1] isKindOfClass:NSString.class]) return;
-    NSString* was = args[1];
-    if ([was isEqualToString:me] || [[NSFileManager defaultManager] fileExistsAtPath:was]) return;
-    pl[@"ProgramArguments"] = @[args[0], me];
+    if (![args isKindOfClass:NSArray.class] || args.count < 2 || ![args[1] isKindOfClass:NSString.class]) return;
+    NSString* was = args[1]; NSArray* want = @[args[0], me, @"--args", @"-atLogin", @"YES"];   // v6.20: at login the window stays closed
+    if ([args isEqualToArray:want] || (!gChosen && ![was isEqualToString:me] && [[NSFileManager defaultManager] fileExistsAtPath:was])) return;
+    pl[@"ProgramArguments"] = want;
     if ([pl writeToURL:[NSURL fileURLWithPath:path] error:nil]) NSLog(@"the login item named %@; it now names %@", was, me);
 }
 static void fixLoginAgent() { fixLoginAgentAt([NSHomeDirectory() stringByAppendingFormat:@"/Library/LaunchAgents/%@.plist", kAgentLabel], [NSBundle mainBundle].bundlePath); }
@@ -365,13 +461,35 @@ static NSColor* cpuColor(BOOL dark) {
     return dark ? [NSColor colorWithSRGBRed:0.45 green:0.70 blue:1.00 alpha:1] : [NSColor colorWithSRGBRed:0.00 green:0.30 blue:0.80 alpha:1];
 }
 static BOOL isDark(NSAppearance* a) {
-    return [[a bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
+    return older::dark(a);
 }
 
-@interface App : NSObject <NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate>
+// shown(): characters that could hide or fake part of the text (line breaks, control characters, marks that turn the direction).
+static NSString* shown(NSString* s, NSUInteger most) {
+    NSMutableCharacterSet* c = [NSMutableCharacterSet controlCharacterSet]; [c formUnionWithCharacterSet:NSCharacterSet.newlineCharacterSet]; [c formUnionWithCharacterSet:NSCharacterSet.illegalCharacterSet];
+    s = [[s componentsSeparatedByCharactersInSet:c] componentsJoinedByString:@"\uFFFD"]; if (s.length <= most) return s;
+    const NSRange a = [s rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, most / 2)], b = [s rangeOfComposedCharacterSequencesForRange:NSMakeRange(s.length - most / 2, most / 2)];
+    return [NSString stringWithFormat:@"%@…%@", [s substringWithRange:a], [s substringWithRange:b]];
+}
+@interface GKTopClip : NSClipView @end
+@implementation GKTopClip - (BOOL)isFlipped { return YES; } @end   // a list that starts at the top
+// v6.23: the service's word on the GPU (gpuState in gohankuuda_resident.cpp)
+static BOOL gpuOff(KV s) { return s["gpu_state"] == "none" || s["gpu_state"] == "bad"; }
+static NSString* gpuReason(const std::string& why) {
+    return why == "no Metal GPU" ? T(@"Metal に対応した GPU がありません") : why == "wrong answers" ? T(@"試しの計算の答えが違いました") : why == "the check took too long" ? T(@"試しの計算が時間内に終わりませんでした")
+         : why == "the check did not end" ? T(@"試しの計算の途中で、Mac かアプリが止まりました") : T(@"試しの計算が、GPU で動きませんでした");
+}
+#include "Flow.h"         // v6.26
+#include "Pulse.h"        // v6.28
+#include "RunButtons.h"
+#include "Papers.h"       // v6.27
+#include "Kit.h"
+#include "Move.h"
+#include "Remove.h"   // v6.25
+@interface App : NSObject <NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, GKButtonsHost, GKPapersHost, GKMiniHost>
 @property(strong) NSStatusItem* item;
 @property(strong) NSTask* service;
-@property(strong) NSMenuItem *serviceLine, *lastLine, *pauseItem, *stopItem, *gpuItem, *cpuItem, *loginItem;
+@property(strong) NSMenuItem *serviceLine, *lastLine, *pauseItem, *stopItem, *gpuItem, *cpuItem, *loginItem, *gpuWhy, *gpuAgain;   // gpuWhy, gpuAgain: v6.23
 @property(strong) NSMenuItem *progState, *taskLine, *reasonLine, *gpuLine, *diskLine, *memoryLine, *resourceDetails,
                              *memoryDetails, *memoryOther, *gpuMemoryLine, *diskReason;
 @property(strong) NSProgressIndicator *diskBar, *memoryBar;
@@ -379,6 +497,11 @@ static BOOL isDark(NSAppearance* a) {
 @property(strong) NSArray<NSMenuItem*>* limitItems;
 @property(strong) NSArray<NSMenuItem*>* cleanItems;   // v6.16: how old a leftover file must be (tag: days, 0 = never, -1 = automatic)
 @property(strong) NSMenuItem *cleanNowItem, *cleanLine, *cleanLeft;
+@property(strong) NSRunningApplication* before;   // v6.24: the earlier version in the Applications folder, while it still runs
+@property(strong) NSMutableArray<NSURL*>* openQueue;   // v6.18: .cu files from the Finder that wait for the question
+@property BOOL openAsking, openReady;
+@property(strong) GKButtons* buttons;   // v6.19
+@property(strong) GKPapers* papers;     // v6.27
 @property(strong) NSSlider* memSlider;         // the amount for the next job, in steps of 256 M below 1 G, 1 G above
 @property(strong) NSTextField* memSliderLabel;
 @property(strong) NSArray<NSNumber*>* memSteps;  // MiB for each slider position; the last one is 0 = up to the cap
@@ -397,13 +520,18 @@ static BOOL isDark(NSAppearance* a) {
 @end
 
 @interface App ()
+- (void)tidyAfter:(NSString*)app trashed:(BOOL)trashed;   // v6.26
 @property BOOL serviceClash;     // the service ended with 3: another copy (left by an earlier menu) holds the lock
 @property NSTimeInterval clashTried;
 @property(strong) NSMutableArray* signalSources;
+@property(strong) GKMini* mini; @property(strong) NSMenuItem *miniItem, *proveItem; @property(copy) NSString *lastSeen, *proof; @property(strong) NSSet<NSString*>* proofBefore; @property int runs, proofIdle, flowEnd; @property(copy) NSString *proofJob, *lastWords, *flowLine; @property BOOL proofBad, miniForced, flowBad; @property time_t since;   // v6.28; flowEnd: 1 the job ended well, 2 badly, for the 6 seconds after it
+@property(strong) GKFlow* flow; @property(copy) NSString *flowKey, *flowJob, *flowEnded; @property NSTimeInterval flowSince;   // v6.26
+@property BOOL leaving;                     // v6.26: it uninstalls itself: the missing files are no news
 @property BOOL movedAsked;                  // v6.7: the popup about the moved folder was shown (it is not shown again by itself)
 @property(strong) NSMenuItem* movedItem;    // v6.7: shown in the menu while the folder is not where it was
 @end
-@implementation App
+#include "Watch.h"   // v6.26
+@implementation App { std::deque<Beat> _beats; }   // v6.28
 - (NSMenuItem*)add:(NSMenu*)m title:(NSString*)t action:(SEL)a { NSMenuItem* i = [m addItemWithTitle:t action:a keyEquivalent:@""]; i.target = self; return i; }
 - (NSMenuItem*)info:(NSMenu*)m { NSMenuItem* i = [m addItemWithTitle:@"" action:nil keyEquivalent:@""]; i.enabled = NO; return i; }
 - (NSProgressIndicator*)gauge:(NSMenu*)m {
@@ -424,16 +552,19 @@ static BOOL isDark(NSAppearance* a) {
     NSMenu* top = [NSMenu new]; top.delegate = self; top.autoenablesItems = NO; NSMenu* m = top;
     [self head:m title:T(@"GohanKuuda（実験用）")];
     self.movedItem = [self add:m title:T(@"フォルダーが移動しました。ここを選択すると、新しい場所で開き直せます…") action:@selector(askMoved)]; self.movedItem.hidden = !rootGone();   // v6.7
+    { NSMenuItem* f = [m addItemWithTitle:@"" action:nil keyEquivalent:@""]; GKFlow* v = [[GKFlow alloc] initWithFrame:NSMakeRect(0, 0, 360, 52)]; v.small = YES; v.autoresizingMask = NSViewWidthSizable; f.view = self.flow = v; }   // v6.26
     self.serviceLine = [self info:m]; self.lastLine = [self info:m];
     [m addItem:[NSMenuItem separatorItem]];
     [self head:m title:T(@"計算")];
+    self.miniItem = [self add:m title:T(@"　小さな画面で動きを見る") action:@selector(toggleMini)]; self.proveItem = [self add:m title:T(@"　CUDA で 100 万個の計算を試す") action:@selector(proveFromMenu)];   // v6.28
+    [self add:m title:T(@"　計算ボタン…") action:@selector(showButtons)];   // v6.19
     [self add:m title:T(@"　ファイルを選択して GPU で実行…") action:@selector(chooseGpu)];
     [self add:m title:T(@"　ファイルを選択して CPU で実行…") action:@selector(chooseCpu)];
     self.stopItem = [self add:m title:T(@"　実行中の計算を停止") action:@selector(stopJob)];
     [self add:m title:T(@"　最後の結果を開く") action:@selector(openLast)];
     [m addItem:[NSMenuItem separatorItem]];
     [self head:m title:T(@"VRAM と擬似VRAM（実験用）")];
-    self.vramLine = [self info:m];
+    self.vramLine = [self info:m]; [self info:m].title = T(@"　使うのは、一度に 256 MB 以上を確保する計算だけ（ほかは 0 のまま）");   // v6.22
     NSMenuItem* dsl = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
     NSView* dv = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 344, 52)];
     self.diskSliderLabel = [NSTextField labelWithString:T(@"ディスクに置く量")];
@@ -493,10 +624,12 @@ static BOOL isDark(NSAppearance* a) {
         i.state = [p[1] isEqualToString:@"en"] == english() ? NSControlStateValueOn : NSControlStateValueOff;
     }
     langItem.submenu = lgm;
+    [m addItem:[NSMenuItem separatorItem]];
     m = [self group:m title:T(@"上級者向け（通常は変更不要）")];
     NSMenuItem* h2 = [self info:m]; h2.title = T(@"受付フォルダーのファイルを実行する装置");
     self.gpuItem = [self add:m title:T(@"　GPU（標準）") action:@selector(setGpu)];
     self.cpuItem = [self add:m title:T(@"　CPU（低速。確認用）") action:@selector(setCpu)];
+    self.gpuWhy = [self info:m]; self.gpuAgain = [self add:m title:T(@"　GPU をもう一度確かめる") action:@selector(checkGpuAgain)]; self.gpuWhy.hidden = self.gpuAgain.hidden = YES;   // v6.23
     [m addItem:[NSMenuItem separatorItem]];
     NSMenuItem* h5 = [self info:m]; h5.title = T(@"計算に使用できる本体メモリー");
     // The slider.
@@ -515,8 +648,10 @@ static BOOL isDark(NSAppearance* a) {
     NSMenuItem* hv = [self info:m]; hv.title = [NSString stringWithFormat:T(@"バージョン：%@"), T(kVersion)];
     NSMenuItem* h0 = [self info:m]; h0.title = T(@"GohanKuuda（実験用 CUDA 方式。NVIDIA の CUDA ではありません）");
     m = top;
+    [self add:m title:T(@"説明と資料…") action:@selector(showPapers)];   // v6.27
     [m addItem:[NSMenuItem separatorItem]];
     self.pauseItem = [self add:m title:T(@"一時停止") action:@selector(togglePause)];
+    if (gKit) [self add:m title:T(@"GohanKuuda を取り除く…") action:@selector(takeOff)];   // v6.25; v6.26: not hidden among the settings
     NSMenuItem* q = [m addItemWithTitle:T(@"GohanKuuda を終了") action:@selector(quit) keyEquivalent:@"q"]; q.target = self;
     self.item.menu = m;
     self.memSteps = nil; self.diskSteps = nil;
@@ -525,13 +660,97 @@ static BOOL isDark(NSAppearance* a) {
 - (void)setLanguage:(NSMenuItem*)i {
     NSString* v = [i.representedObject isEqualToString:@"en"] ? @"en" : @"ja";
     [[NSUserDefaults standardUserDefaults] setObject:v forKey:@"uiLanguage"];
-    [self buildMenu]; [self refresh];
+    [self buildMenu]; [self buildMainMenu]; [self.buttons rebuild]; [self.papers rebuild]; self.lastSeen = nil; [self.mini rebuild]; [self refresh];
 }
+// v6.20: with the window open the app has a menu bar of its own (Command-W closes the window, the service goes on)
+- (void)buildMainMenu {
+    NSMenu *bar = [NSMenu new], *app = [NSMenu new], *file = [[NSMenu alloc] initWithTitle:T(@"ファイル")], *edit = [[NSMenu alloc] initWithTitle:T(@"編集")], *help = [[NSMenu alloc] initWithTitle:T(@"ヘルプ")]; for (NSMenu* m in @[app, file, edit, help]) { NSMenuItem* i = [NSMenuItem new]; i.submenu = m; [bar addItem:i]; }
+    [app addItemWithTitle:T(@"GohanKuuda について") action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""]; [app addItem:[NSMenuItem separatorItem]];
+    if (gKit) { [app addItemWithTitle:T(@"GohanKuuda を取り除く…") action:@selector(takeOff) keyEquivalent:@""].target = self; [app addItem:[NSMenuItem separatorItem]]; }   // v6.25
+    [app addItemWithTitle:T(@"GohanKuuda を隠す") action:@selector(hide:) keyEquivalent:@"h"]; [app addItem:[NSMenuItem separatorItem]];
+    [app addItemWithTitle:T(@"GohanKuuda を終了（常駐も終わります）") action:@selector(quit) keyEquivalent:@"q"].target = self; [file addItemWithTitle:T(@"窓を閉じる（常駐は続きます）") action:@selector(performClose:) keyEquivalent:@"w"];
+    [edit addItemWithTitle:T(@"コピー") action:@selector(copy:) keyEquivalent:@"c"]; [edit addItemWithTitle:T(@"すべてを選択") action:@selector(selectAll:) keyEquivalent:@"a"];
+    [edit addItem:[NSMenuItem separatorItem]]; [edit addItemWithTitle:T(@"検索…") action:@selector(performTextFinderAction:) keyEquivalent:@"f"].tag = NSTextFinderActionShowFindInterface; [edit addItemWithTitle:T(@"次を検索") action:@selector(performTextFinderAction:) keyEquivalent:@"g"].tag = NSTextFinderActionNextMatch;   // v6.27
+    [help addItemWithTitle:T(@"説明と資料…") action:@selector(showPapers) keyEquivalent:@"?"].target = self; NSApp.mainMenu = bar;
+}
+// v6.20: the icon was opened again while the app runs
+- (BOOL)applicationShouldHandleReopen:(NSApplication*)a hasVisibleWindows:(BOOL)seen { if (self.openReady) [self showButtons]; return NO; }
+/// Only one copy at a time: YES when this one may go on
+- (BOOL)alone {
+    NSRunningApplication* other = nil; for (NSRunningApplication* r in [NSRunningApplication runningApplicationsWithBundleIdentifier:gBundleId ?: @""]) if (r.processIdentifier != getpid() && !r.terminated) other = r;
+    if (!other) return YES;
+    NSString *me = [NSBundle mainBundle].bundlePath, *it = other.bundleURL.path ?: @"?"; if ([it isEqualToString:me]) { [other activateWithOptions:0]; return NO; }
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"atLogin"]) return NO;
+    if ([self mayAskToMove] && [it isEqualToString:[applicationsFolder() stringByAppendingPathComponent:nameOf(infoOf(me))]]) { self.before = other; return YES; }   // v6.24: wentToApplications asks one question for both
+    NSAlert* a = [NSAlert new]; a.messageText = T(@"別の場所の GohanKuuda が動いています"); a.informativeText = [NSString stringWithFormat:T(@"動いている物：%@\n今開いた物：%@\n\n二つを同時に使うことはできません。切り替えると、動いているほうの計算は停止します。"), it, me];
+    [a addButtonWithTitle:T(@"こちらに切り替える")]; [a addButtonWithTitle:T(@"そのまま")]; if ([self answer:a] != NSAlertFirstButtonReturn) return NO;
+    return [self end:other];
+}
+- (BOOL)end:(NSRunningApplication*)other {
+    [other terminate]; for (int i = 0; i < 200 && !other.terminated; ++i) [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    if (other.terminated) { gChosen = YES; return YES; }
+    [self placeAlert:T(@"GohanKuuda を準備できませんでした") text:T(@"もう一方の GohanKuuda が終了しませんでした。")]; return NO;
+}
+- (BOOL)mayAskToMove {
+    NSUserDefaults* d = [NSUserDefaults standardUserDefaults]; NSString* me = [NSBundle mainBundle].bundlePath;
+    return !inApplications(me) && ![d boolForKey:@"atLogin"] && !self.openQueue.count && ![[d stringForKey:@"moveAsked"] isEqualToString:infoOf(me)[@"CFBundleVersion"] ?: @"?"];
+}
+/// v6.22: YES when the copy in the Applications folder takes over, and this one ends.
+/// v6.24: the question says which version is there and which
+/// one comes; an earlier version of an administrator is replaced too, after macOS has asked for the password; and as long as the new version is not in,
+/// the message says so and offers the ways on, instead of opening from here as if all were well.
+- (BOOL)wentToApplications {
+    NSUserDefaults* d = [NSUserDefaults standardUserDefaults]; NSString* me = [NSBundle mainBundle].bundlePath; NSDictionary* mine = infoOf(me) ?: @{}; NSString *build = mine[@"CFBundleVersion"] ?: @"?", *now = versionOf(mine);
+    if (![self mayAskToMove]) return NO;
+    NSString *dir = applicationsFolder(), *at = [dir stringByAppendingPathComponent:nameOf(mine)]; NSDictionary* there = infoOf(at); if (![there[@"CFBundleIdentifier"] isEqual:mine[@"CFBundleIdentifier"]]) there = nil;
+    NSString* was = there ? versionOf(there) : nil; const NSInteger newer = there ? [there[@"CFBundleVersion"] integerValue] - build.integerValue : -1; NSAlert* a = [NSAlert new];
+    if (there && !newer && !sameApp(me, at)) was = [was stringByAppendingString:T(@"（中身が違います）")];
+    else if (there && newer >= 0) {   // the same or a newer version is there: the unpacked file was opened again
+        a.messageText = [NSString stringWithFormat:newer ? T(@"もっと新しい %@ が、「アプリケーション」に入っています") : T(@"%@ は、もう「アプリケーション」に入っています"), was];
+        a.informativeText = newer ? [NSString stringWithFormat:T(@"今開いたのは、古いほうの %@ です。"), now] : T(@"今開いたのは、展開したファイルのほうです。入れ直す必要はありません。");
+        [a addButtonWithTitle:T(@"入っているほうを開く")]; [a addButtonWithTitle:T(@"今開いたほうを使う")];
+        if ([self answer:a] == NSAlertFirstButtonReturn) return self.before ? [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:at]] : openAfterMe(at);
+        if (self.before && ![self end:self.before]) return YES;
+        [d setObject:build forKey:@"moveAsked"]; return NO;
+    }
+    a.messageText = was ? [NSString stringWithFormat:T(@"入っている %@ を、新しい %@ に替えますか？"), was, now] : T(@"「アプリケーション」に入れて使いますか？");
+    a.informativeText = was ? T(@"「アプリケーション」フォルダーの前の版は、ゴミ箱に移します。設定と計算の結果は、そのまま残ります。") : T(@"「アプリケーション」フォルダーに入れると、次からはそこから開けます。展開したファイルは、そのまま残ります。");
+    if (was && needsAdmin(at)) a.informativeText = [a.informativeText stringByAppendingFormat:@"\n\n%@", T(@"前の版は管理者が入れた物なので、このあと macOS がパスワードを尋ねます。パスワードは macOS だけが受け取り、GohanKuuda には渡りません。")];
+    if (self.before) a.informativeText = [a.informativeText stringByAppendingFormat:@"\n\n%@", T(@"前の版は、いま動いています。替えるときに終了し、実行中の計算があれば止まります。")];
+    [a addButtonWithTitle:was ? T(@"替える") : T(@"入れる")]; [a addButtonWithTitle:self.before ? T(@"前の版のまま") : was ? T(@"替えずに使う") : T(@"入れずに使う")];
+    const BOOL yes = [self answer:a] == NSAlertFirstButtonReturn; if (self.before && (!yes || ![self end:self.before])) return YES;   // the earlier one goes on, this one ends
+    if (!yes) { [d setObject:build forKey:@"moveAsked"]; return NO; }
+    for (;;) {
+        NSString *why = nil, *to = placeIn(me, dir, &why); if (to) return openAfterMe(to);
+        NSAlert* b = [NSAlert new]; b.alertStyle = NSAlertStyleWarning; b.messageText = was ? [NSString stringWithFormat:T(@"まだ %@ のままです。%@ には替わっていません"), was, now] : T(@"まだ「アプリケーション」に入っていません");
+        b.informativeText = [NSString stringWithFormat:T(@"理由：%@\n\n「Finder で入れる」を押すと、必要な窓を開き、手順を出します。"), why ?: @"?"];
+        [b addButtonWithTitle:T(@"もう一度")]; [b addButtonWithTitle:T(@"Finder で入れる")]; [b addButtonWithTitle:was ? T(@"替えずに使う") : T(@"入れずに使う")];
+        const NSModalResponse r = [self answer:b]; if (r == NSAlertFirstButtonReturn) continue;
+        if (r != NSAlertSecondButtonReturn) { [d setObject:build forKey:@"moveAsked"]; return NO; }
+        if ([self byHand:me into:dir at:at]) return openAfterMe(at);
+    }
+}
+/// v6.24: the person puts it in with the Finder. The steps stay on the screen until the copy is whole (YES) or the person gives up (NO).
+- (BOOL)byHand:(NSString*)me into:(NSString*)dir at:(NSString*)at {
+    [self showInFinder:me and:dir];
+    NSAlert* a = [NSAlert new]; a.messageText = T(@"Finder で「アプリケーション」に入れてください");
+    a.informativeText = T(@"1. Finder で選ばれている GohanKuuda を、「アプリケーション」の窓まで引っ張って、離します。\n2.「置き換える」と出たら、押します。\n3. パスワードを尋ねられたら、入れます。\n\n入ると、この表示は自動で閉じて、新しい版が開きます。");
+    [a addButtonWithTitle:T(@"やめる")]; a.window.level = NSFloatingWindowLevel;
+    __block BOOL in = NO; NSTimer* t = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer*) { if (in || !sameApp(me, at)) return; in = YES; [NSApp stopModalWithCode:NSModalResponseStop];
+        [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO]; }];   // from a timer, the end is only seen after an event
+    [[NSRunLoop currentRunLoop] addTimer:t forMode:NSRunLoopCommonModes]; [self answer:a]; [t invalidate]; return in;
+}
+- (void)showInFinder:(NSString*)me and:(NSString*)dir { NSWorkspace* w = NSWorkspace.sharedWorkspace; [w openURL:[NSURL fileURLWithPath:dir isDirectory:YES]]; [w activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:me]]]; }
 - (void)applicationDidFinishLaunching:(NSNotification*)n {
+    if (gKit) {
+        if (![self alone]) exit(0);
+        if ([self wentToApplications]) exit(0);
+        if (NSString* e = prepareKit(gKit, gRoot)) { [self placeAlert:T(@"GohanKuuda を準備できませんでした") text:e]; exit(1); }
+    }
     NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
     [d registerDefaults:@{@"device": @"gpu", @"runLimit": @60, @"memFraction": @100, @"memLimitMiB": @0, @"diskLimit": @"off", @"cleanDays": @(-1)}];
     self.item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-    [self buildMenu];
+    [self buildMenu]; [self buildMainMenu];
     NSImage* icon = riceBowlIcon();
     if (icon) {
         self.greenIcon = tinted(icon, NSColor.systemGreenColor); self.blueIcon = tinted(icon, cpuColor(NO));
@@ -550,9 +769,12 @@ static BOOL isDark(NSAppearance* a) {
         dispatch_resume(src); [self.signalSources addObject:src];
     }
     fixLoginAgent(); asideMetalCache();   // v6.8 (A, F)
+    watch::start();   // v6.26
     [self startService];
     [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(refresh) userInfo:nil repeats:YES];
     [self refresh];
+    const BOOL quiet = [d boolForKey:@"atLogin"] || (n && ![n.userInfo[NSApplicationLaunchIsDefaultLaunchKey] ?: @YES boolValue]);
+    later(^{ const BOOL files = self.openQueue.count; self.openReady = YES; [self askFiles:@[]]; if (!files && !quiet) [self showButtons]; });   // files that came with the launch; without them the window opens
 }
 - (void)startService {
     if (self.service.running) return;
@@ -604,6 +826,7 @@ static BOOL isDark(NSAppearance* a) {
     NSString* text = [NSString stringWithFormat:@"device=%@\nrun_limit=%ld\nmem_limit_mib=%ld\nmem_fraction=%ld\ndisk_limit=%@\nclean_days=%@\n", device, runLimit, limitMiB, fraction, dl,
                       cleanDays() < 0 ? @"auto" : @(std::min<long>(3650, cleanDays()))];
     NSString* dir = [d stringForKey:@"diskDir"];   // v6.10: without it the service uses its own folder at the top of the chosen disk
+    if (dir.length && ![dl isEqualToString:@"off"]) places::again(dir.fileSystemRepresentation);
     if (dir.length && strlen(dir.fileSystemRepresentation) < 240) text = [text stringByAppendingFormat:@"disk_dir=%@\n", dir];
     NSString* tmp = sub(@".settings.txt.tmp");
     if ([text writeToFile:tmp atomically:NO encoding:NSUTF8StringEncoding error:nil]) rename(tmp.fileSystemRepresentation, sub(@"settings.txt").fileSystemRepresentation);
@@ -620,6 +843,57 @@ static BOOL isDark(NSAppearance* a) {
 // v6.16: the service sees <root>/clean_now between two jobs, removes it and then the leftover files older than an hour.
 - (void)cleanNow { if (self.service.running) close(open(sub(@"clean_now").fileSystemRepresentation, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644)); [self refresh]; }
 - (void)setClean:(NSMenuItem*)i { [[NSUserDefaults standardUserDefaults] setInteger:i.tag forKey:@"cleanDays"]; [self settingsChanged]; }
+/// v6.26: the four steps, in the menu and in the window. A job that has ended stays lit at the last step for 6 seconds.
+- (void)showFlow:(KV)s program:(const std::string&)mode alive:(BOOL)alive {
+    const NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate]; NSString *job = ns(s["job"]), *key = [NSString stringWithFormat:@"%s %@", s["state"].c_str(), job]; const BOOL busy = s["state"] == "building" || s["state"] == "running" || s["state"] == "waiting";
+    if (busy && job.length) { self.flowJob = job; self.flowEnded = nil; } else if (self.flowJob) { self.flowEnded = self.flowJob; self.flowJob = nil; }
+    if (![key isEqualToString:self.flowKey]) { self.flowKey = key; self.flowSince = now; }
+    std::string verdict; if (self.flowEnded) { verdict = readKV([[sub(@"outbox") stringByAppendingPathComponent:self.flowEnded] stringByAppendingPathComponent:@"result.txt"])["verdict"]; if (now - self.flowSince > 6 || verdict.empty()) { if (now - self.flowSince > 6) self.flowEnded = nil; verdict.clear(); } }
+    int queue = 0; if (!busy) for (NSString* n in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:sub(@"inbox") error:nil]) queue += ![n hasPrefix:@"."];
+    const FlowNow f = flowOf(s, mode, [[[NSUserDefaults standardUserDefaults] stringForKey:@"device"] isEqualToString:@"cpu"], alive, self.paused, queue, verdict.empty() ? nil : self.flowEnded, verdict, int(now - self.flowSince));
+    [self.flow put:f]; [self.buttons.flow put:f]; self.flowEnd = f.on && !busy && !verdict.empty() && !f.wait ? f.bad ? 2 : 1 : 0; self.flowLine = f.line; self.flowBad = f.bad;
+}
+/// v6.28: the small window. The seconds are kept also while it is closed, so it opens with the last two minutes.
+- (BOOL)wantsMini { return ![[NSUserDefaults standardUserDefaults] boolForKey:@"miniOff"]; }
+- (void)showPulse:(KV)s program:(KV)p last:(NSString*)last alive:(BOOL)alive {
+    PulseNow n; const std::string &st = s["state"], &ps = p["state"]; const BOOL run = alive && st == "running", busy = alive && (run || st == "building" || st == "waiting"), can = alive && !self.paused; const time_t now = time(nullptr); if (!self.since) self.since = now;
+    n.how = !run ? 0 : ps == "gpu" ? 1 : ps == "cpu" ? 2 : ps == "both" ? 3 : 0; n.util = self.util; addBeat(_beats, now, self.util, n.how);
+    if (![last ?: @"" isEqualToString:self.lastSeen]) {   // a new result, or the first look
+        const BOOL first = !self.lastSeen; self.lastSeen = last ?: @""; self.lastWords = nil; int runs = 0;
+        if (last) { KV r = readKV([[sub(@"outbox") stringByAppendingPathComponent:last] stringByAppendingPathComponent:@"result.txt"]); self.lastWords = lastText(last, r); if (!self.lastWords) self.lastSeen = nil; if (!first && r["run"].size()) markBeats(_beats, resultTime(r["finished"]), atol(r["run_seconds"].c_str()), r["device"] == "cpu" ? 2 : 1); }   // not written yet: look again
+        NSDateFormatter* f = [NSDateFormatter new]; f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]; f.dateFormat = @"yyyyMMdd_HHmmss"; NSString* from = [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:self.since]];
+        for (NSString* d in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:sub(@"outbox") error:nil]) runs += ![d hasPrefix:@"."] && [d compare:from] != NSOrderedAscending; self.runs = runs;
+    }
+    if (self.proofBefore) {
+        const BOOL there = busy || [[NSFileManager defaultManager] contentsOfDirectoryAtPath:sub(@"inbox") error:nil].count; self.proofIdle = there ? 0 : self.proofIdle + 1;
+        for (NSString* d in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:sub(@"outbox") error:nil]) {
+            if ([self.proofBefore containsObject:d] || ![jobName(d) isEqualToString:@"sample_small"]) continue;
+            NSString* at = [sub(@"outbox") stringByAppendingPathComponent:d]; KV r = readKV([at stringByAppendingPathComponent:@"result.txt"]); const std::string v = r["verdict"]; if (v.empty()) continue;
+            NSString *dev = r["device"] == "cpu" ? @"CPU" : @"GPU", *log = [NSString stringWithContentsOfFile:[at stringByAppendingPathComponent:@"run.log"] encoding:NSUTF8StringEncoding error:nil]; const BOOL right = v == "finished (exit 0)" && [[log componentsSeparatedByString:@"\n"] containsObject:@"small bad=0 err=0"];
+            self.proofBefore = nil; self.proofBad = !right; self.proof = right ? [NSString stringWithFormat:T(@"✓ 1,048,576 個の答えが、すべて正しい（%@、%@）"), dev, clockText(resultTime(r["finished"]))] : [NSString stringWithFormat:T(@"! 確かめられませんでした（%@）：%@"), dev, [log containsString:@"small bad="] ? T(@"答えが違いました") : reasonText(v)]; self.proofJob = d; break;
+        }
+        if (self.proofBefore && (self.proofIdle > 10 || !can)) { self.proofBefore = nil; self.proofBad = YES; self.proof = [NSString stringWithFormat:T(@"! 確かめられませんでした（%@）：%@"), @"—", T(@"計算が始まりませんでした")]; self.proofJob = last; }
+    } else if (self.proof && ((busy && ![ns(s["job"]) isEqualToString:self.proofJob]) || (last && self.proofJob && ![last isEqualToString:self.proofJob]))) self.proof = nil;   // the next calculation: its result is shown then
+    n.wait = alive && st == "waiting"; n.bad = self.flowBad; n.off = !can; n.beats = _beats; n.last = self.lastWords; n.proof = self.proof; n.proofBad = self.proofBad;
+    if (run) {
+        NSString *where = n.how == 2 ? @"CPU" : n.how == 3 ? T(@"GPU と CPU") : n.how ? @"GPU" : gpuOff(s) || s["device"] == "cpu" ? @"CPU" : @"GPU", *k = kernelName(p["task"]), *j = shown(jobName(ns(s["job"])), 28);
+        n.line = [NSString stringWithFormat:T(@"%@ で計算しています（%d 秒）"), where, int([NSDate timeIntervalSinceReferenceDate] - self.flowSince)]; n.more = k ? [NSString stringWithFormat:T(@"CUDA の関数「%@」を実行中（%@）"), k, j] : [NSString stringWithFormat:T(@"CUDA のプログラム「%@」を実行中"), j];
+    } else if (can && st == "idle" && !self.flowEnd && !self.flowBad) { n.line = T(@"待機中です。今は計算していません"); n.more = [NSString stringWithFormat:T(@".cu を渡すと計算が始まります。起動してから %d 回"), self.runs]; }
+    else { n.line = self.flowEnd == 1 ? T(@"計算が終わりました") : self.flowEnd == 2 ? T(@"計算できませんでした") : self.flowLine; n.more = self.flowEnd ? self.flowLine : nil; if (self.flowEnd == 1 || (can && st == "building")) n.how = 1; }
+    if (!alive && self.service.running && now - self.since < 10) { n.line = T(@"起動しています…"); n.more = nil; n.bad = false; }
+    if (self.proof && !self.proofBad && !busy) n.more = T(@"試した計算：数を 3 倍して番号を足す（sample_small.cu）");   // as asked
+    const BOOL big = self.buttons.window.visible; if (!big) self.miniForced = NO; const BOOL on = self.openReady && self.wantsMini && (!big || self.miniForced); self.miniItem.state = self.wantsMini ? NSControlStateValueOn : NSControlStateValueOff;   // openReady: not for a moment before the large window opens
+    [self showMini:on]; self.proveItem.enabled = self.mini.prove.enabled = can && !busy && !self.proofBefore; if (self.proofBefore) n.proof = T(@"100 万個を計算して、答えを比べています…"), n.proofBad = false; if (on) [self.mini.view put:n];
+}
+- (void)showMini:(BOOL)on { if (on && !self.mini) { self.mini = [GKMini new]; self.mini.host = self; } [self.mini show:on]; }
+- (void)toggleMini { NSUserDefaults* d = [NSUserDefaults standardUserDefaults]; const BOOL on = !self.wantsMini; [d setBool:!on forKey:@"miniOff"]; self.miniForced = on; [self refresh]; }
+- (void)miniClosed { if (self.leaving) return; [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"miniOff"]; self.miniItem.state = NSControlStateValueOff; }
+- (void)proveFromMenu { [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"miniOff"]; self.miniForced = YES; [self proveIt]; }
+- (void)proveIt {
+    KV s = readKV(sub(@"status.txt")); if (self.proofBefore || self.paused || !self.service.running) { [self refresh]; return; }
+    self.proof = nil; self.proofIdle = 0; NSSet* before = [NSSet setWithArray:[[NSFileManager defaultManager] contentsOfDirectoryAtPath:sub(@"outbox") error:nil] ?: @[]]; NSString* at = [self.samplesAt stringByAppendingPathComponent:@"sample_small.cu"];
+    const BOOL cpu = gpuOff(s) || [[[NSUserDefaults standardUserDefaults] stringForKey:@"device"] isEqualToString:@"cpu"]; if ([self accept:@[[NSURL fileURLWithPath:at]] device:cpu ? @"cpu" : @"gpu"]) self.proofBefore = before; [self refresh];
+}
 - (NSString*)lastJob {
     NSArray* all = [[[NSFileManager defaultManager] contentsOfDirectoryAtPath:sub(@"outbox") error:nil] sortedArrayUsingSelector:@selector(compare:)];
     for (NSString* d in all.reverseObjectEnumerator) if (![d hasPrefix:@"."]) return d;
@@ -632,9 +906,10 @@ static BOOL isDark(NSAppearance* a) {
     return cap < safemax::kStep ? nil : [NSString stringWithFormat:T(@"擬似VRAM %@ / %@"), used ? memText(double(used)) : @"0", memText(double(cap))];
 }
 - (void)refresh {
+    if (self.leaving) return;
     // v6.7: the folder was moved while this menu runs: say so once in a popup; the menu item stays until it is settled
     const BOOL gone = rootGone();
-    if (gone) { self.movedItem.hidden = NO; if (!self.movedAsked) { self.movedAsked = YES; dispatch_async(dispatch_get_main_queue(), ^{ [self askMoved]; }); } }
+    if (gone) { self.movedItem.hidden = NO; if (!self.movedAsked) { self.movedAsked = YES; later(^{ [self askMoved]; }); } }
     else if (self.movedAsked || !self.movedItem.hidden) { self.movedAsked = NO; self.movedItem.hidden = YES; }   // it is back where it was
     KV s = readKV(sub(@"status.txt"));
     self.state = s["state"];
@@ -647,9 +922,10 @@ static BOOL isDark(NSAppearance* a) {
         if ([NSDate timeIntervalSinceReferenceDate] - self.clashTried >= 5) [self startService];
     }
     else if (!alive) { serviceText = T(@"常駐プログラムが停止しています"); serviceLabel = T(@"常駐が停止"); }
+    else if (self.state == "building" && s["gpu_state"] == "checking") { serviceText = T(@"この GPU で正しく計算できるかを確かめています（最初の一回だけ）…"); serviceLabel = @"GPU"; }   // v6.23
     else if (self.state == "building") { serviceText = [NSString stringWithFormat:T(@"組み立て中：%@"), ns(s["job"])]; serviceLabel = T(@"組み立て中"); }
     else if (self.state == "running") serviceText = [NSString stringWithFormat:T(@"実行中：%@"), ns(s["job"])];
-    else if (self.state == "waiting") { serviceText = [NSString stringWithFormat:T(@"負荷が下がるまで待機中：%@"), ns(s["job"])]; serviceLabel = T(@"待機"); }
+    else if (self.state == "waiting") { serviceText = [NSString stringWithFormat:T(@"負荷が下がるまで待機中：%@"), ns(s["job"])]; serviceLabel = T(@"空き待ち"); }
     else if (self.state == "idle" && age < 10) serviceText = T(@"待機中です。受付フォルダーに .cu を入れると実行します");
     else { serviceText = T(@"状態を読み込めません"); serviceLabel = @"?"; }
     if (gone) { serviceText = T(@"フォルダーが移動したため、状態を読み込めません"); serviceLabel = T(@"移動"); }   // v6.7: the reason, instead of "?"
@@ -665,14 +941,14 @@ static BOOL isDark(NSAppearance* a) {
     KV p = progPath ? readProgramStatus(progPath) : KV();
     if (p.empty()) p["state"] = "idle";
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    if (self.utilAt == 0 || now - self.utilAt >= 2) { self.util = gpuUtilization(); self.utilAt = now; }
+    if (self.utilAt == 0 || now - self.utilAt >= 0.9) { self.util = gpuUtilization(); self.utilAt = now; }
     int util = self.util;
     const std::string& pst = p["state"];
     BOOL dark = isDark(self.item.button.effectiveAppearance);
     NSString *progText, *label;
-    if (pst == "gpu" || pst == "both") { progText = pst == "both" ? T(@"GPUとCPUを比較するプログラムが動作中") : T(@"GPU方式のプログラムが動作中"); label = pst == "both" ? T(@"GPUとCPUで比較中") : T(@"GPU計算中"); }
-    else if (pst == "cpu") { progText = T(@"CPU方式のプログラムが動作中"); label = T(@"CPU計算中"); }
-    else { progText = T(@"待機中"); label = @"GPU"; }
+    if (pst == "gpu" || pst == "both") { progText = pst == "both" ? T(@"GPUとCPUを比較するプログラムが動作中") : T(@"GPU方式のプログラムが動作中"); label = pst == "both" ? T(@"CUDA方式 比較中") : T(@"CUDA方式 GPU計算中"); }
+    else if (pst == "cpu") { progText = T(@"CPU方式のプログラムが動作中"); label = T(@"CUDA方式 CPU計算中"); }
+    else { progText = T(@"待機中"); label = self.flowEnd == 1 ? T(@"CUDA方式 ✓ 完了") : self.flowEnd == 2 ? T(@"CUDA方式 ! 失敗") : T(@"CUDA方式 待機中"); }   // v6.28: "GPU 3%" was the whole Mac's number and said nothing about CUDA
     const std::string& ending = p["ending"];
     bool abnormalEnd = s2c::monitor::abnormal(ending);
     if (abnormalEnd) {
@@ -689,12 +965,12 @@ static BOOL isDark(NSAppearance* a) {
                                : pst == "cpu" ? (dark ? self.lightBlueIcon : self.blueIcon) : self.icon;
         [title appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:@{NSFontAttributeName: font}]];
     }
-    NSString* rest = util >= 0 && !abnormalEnd && !serviceLabel ? [NSString stringWithFormat:@"%@ %d%%", label, util] : label;
+    NSString* rest = util >= 0 && !abnormalEnd && !serviceLabel && (pst == "gpu" || pst == "both") ? [NSString stringWithFormat:@"%@ %d%%", label, util] : label;
     // v6.10: used / set, from the running program's own
     // status file; a program that has ended holds nothing. Shown while pseudo VRAM is on.
     NSString* fake = [self fakeText:s program:self.state == "running" ? p : KV()];
     if (fake) rest = [NSString stringWithFormat:@"%@ ｜ %@", rest, fake];
-    self.item.button.toolTip = fake ? T(@"擬似VRAM（実験用）：使用量 / 設定量") : nil;
+    self.item.button.toolTip = fake ? T(@"擬似VRAM（実験用）：使用量 / 設定量\n一度に 256 MB 以上を確保する計算だけが使います。使っていない間は 0 です") : T(@"GohanKuuda の状態です。実験用の CUDA 方式で、NVIDIA の CUDA ではありません");
     [title appendAttributedString:[[NSAttributedString alloc] initWithString:rest
         attributes:abnormalEnd ? @{NSFontAttributeName: font, NSForegroundColorAttributeName: NSColor.systemRedColor} : @{NSFontAttributeName: font}]];
     self.item.button.attributedTitle = title;
@@ -766,6 +1042,9 @@ static BOOL isDark(NSAppearance* a) {
     BOOL cpu = [[d stringForKey:@"device"] isEqualToString:@"cpu"];
     self.gpuItem.state = cpu ? NSControlStateValueOff : NSControlStateValueOn;
     self.cpuItem.state = cpu ? NSControlStateValueOn : NSControlStateValueOff;
+    const BOOL off = gpuOff(s); self.gpuItem.title = off ? T(@"　GPU（この Mac では使えません。代わりに CPU で計算します）") : T(@"　GPU（標準）");   // v6.23
+    self.gpuWhy.hidden = !off; self.gpuWhy.title = [NSString stringWithFormat:T(@"　理由：%@"), gpuReason(s["gpu_why"])]; self.gpuAgain.hidden = !off || s["gpu_state"] == "none";
+    if (off) self.memPlaceGpu.title = [NSString stringWithFormat:T(@"GPU：この Mac では使えません（%@）。代わりに CPU で計算します"), gpuReason(s["gpu_why"])];
     long limit = [d integerForKey:@"runLimit"];
     for (NSMenuItem* i in self.limitItems) i.state = i.tag == limit ? NSControlStateValueOn : NSControlStateValueOff;
     const BOOL jobNow = alive && !s["job"].empty() && s["state"] != "idle" && s["state"] != "stopped", asked = [[NSFileManager defaultManager] fileExistsAtPath:sub(@"stop_job")];
@@ -787,38 +1066,91 @@ static BOOL isDark(NSAppearance* a) {
     } else self.cleanLine.title = T(@"最後の削除：まだ行っていません");
     self.cleanLeft.hidden = cleanAt <= 0;
     self.pauseItem.title = self.paused ? T(@"再開") : T(@"一時停止");
+    [self.buttons update:s alive:alive paused:self.paused];
+    [self showFlow:s program:busy ? p["state"] : std::string() alive:alive && !gone && (busy || age < 10)];   // v6.26
+    [self showPulse:s program:busy ? p : KV() last:last alive:alive && !gone && (busy || age < 10)];   // v6.28
     self.loginItem.state = [[NSFileManager defaultManager] fileExistsAtPath:agentPath()] ? NSControlStateValueOn : NSControlStateValueOff;
 }
+// v6.18: a .cu file opened from the Finder (a double click, "Open With", dropped on the app). It is a program, so nothing runs until
+// the person has seen its name and place and pressed one of the two buttons: the default button is Cancel. One question at a time.
+- (NSAlert*)runAlert:(NSArray<NSURL*>*)files {
+    NSAlert* a = [NSAlert new]; NSMutableArray* lines = [NSMutableArray new]; BOOL outside = NO;
+    for (NSURL* u in files) { id q = nil; [u getResourceValue:&q forKey:NSURLQuarantinePropertiesKey error:nil]; outside |= q != nil; [lines addObject:shown(u.path.stringByAbbreviatingWithTildeInPath, 240)]; }
+    a.messageText = files.count == 1 ? [NSString stringWithFormat:T(@"「%@」を実行しますか？"), shown(files[0].lastPathComponent, 80)] : [NSString stringWithFormat:T(@"%lu 個の .cu ファイルを実行しますか？"), (unsigned long)files.count];
+    [lines addObject:@""]; if (outside) { a.alertStyle = NSAlertStyleCritical; [lines addObject:T(@"注意：インターネットなど、ほかの場所から入手した可能性があるファイルです。")]; }
+    [lines addObject:T(@".cu ファイルは、この Mac の上で動くプログラムです。内容が分からない場合は「キャンセル」を選択してください。")];
+    if (self.paused) [lines addObject:T(@"一時停止中のため、再開したあとに実行します。")];
+    a.informativeText = [lines componentsJoinedByString:@"\n"];
+    [a addButtonWithTitle:T(@"キャンセル")]; [a addButtonWithTitle:T(@"GPU で実行")]; [a addButtonWithTitle:T(@"CPU で実行")];   // the safe answer is the default button
+    return a;
+}
+- (NSModalResponse)answer:(NSAlert*)a { a.window.preventsApplicationTerminationWhenModal = NO; [NSApp activateIgnoringOtherApps:YES]; return [a runModal]; }
+- (void)askFiles:(NSArray<NSURL*>*)urls {
+    if (!self.openQueue) self.openQueue = [NSMutableArray new];
+    for (NSURL* u in urls) if (u.isFileURL && self.openQueue.count < 64) { NSURL* r = u.URLByResolvingSymlinksInPath; if (![self.openQueue containsObject:r]) [self.openQueue addObject:r]; }
+    if (self.openAsking || !self.openReady) return;   // the open question, or the end of the launch, goes on with the queue
+    self.openAsking = YES;
+    while (self.openQueue.count) {
+        NSMutableArray<NSURL*>* now = [NSMutableArray new]; NSMutableArray* bad = [NSMutableArray new];
+        while (self.openQueue.count && now.count < 8) {   // every name is shown, so not more than fit into one question
+            NSURL* u = self.openQueue[0]; [self.openQueue removeObjectAtIndex:0]; NSNumber* file = nil; [u getResourceValue:&file forKey:NSURLIsRegularFileKey error:nil]; NSString* n = u.lastPathComponent;
+            if (!file.boolValue || [n.pathExtension caseInsensitiveCompare:@"cu"] != NSOrderedSame) [bad addObject:[NSString stringWithFormat:T(@"%@（.cu ファイルではありません）"), shown(n, 80)]];
+            else if ([n hasPrefix:@"."]) [bad addObject:[NSString stringWithFormat:T(@"%@（名前が「.」で始まるファイルは実行できません）"), shown(n, 80)]];
+            else [now addObject:u];
+        }
+        if (bad.count) [self placeAlert:T(@"受付フォルダーに追加できなかったものがあります") text:[bad componentsJoinedByString:@"\n"]];
+        if (!now.count) continue;
+        const NSModalResponse r = [self answer:[self runAlert:now]];
+        if (r == NSAlertSecondButtonReturn || r == NSAlertThirdButtonReturn) [self accept:now device:r == NSAlertSecondButtonReturn ? @"gpu" : @"cpu"];
+    }
+    self.openAsking = NO;
+}
+- (NSString*)samplesAt { return [[NSBundle mainBundle].resourcePath stringByAppendingPathComponent:@"samples"]; }
+- (void)showButtons {
+    if (!self.buttons) { self.buttons = [GKButtons new]; self.buttons.host = self; self.buttons.builtinAt = self.samplesAt; }
+    [self.buttons show]; [self refresh];
+}
+// v6.27: what is published on GitHub, inside the app
+- (void)showPapers { if (!self.papers) { self.papers = [GKPapers new]; self.papers.host = self; self.papers.at = [NSBundle mainBundle].resourcePath; } [self.papers show]; }
+- (void)openWebPage:(NSURL*)u { if ([u.scheme isEqualToString:@"https"]) [[NSWorkspace sharedWorkspace] openURL:u]; }
+/// One of the two windows closes: without the other one the app is only in the menu bar again
+- (void)windowGone:(NSWindow*)w { for (NSWindow* x in @[self.buttons.window ?: (id)NSNull.null, self.papers.window ?: (id)NSNull.null]) if ((id)x != NSNull.null && x != w && (x.visible || x.miniaturized)) return; NSApp.activationPolicy = NSApplicationActivationPolicyAccessory; }
 - (void)choose:(NSString*)device {
     NSOpenPanel* p = [NSOpenPanel openPanel];
     p.canChooseFiles = YES; p.canChooseDirectories = YES; p.allowsMultipleSelection = YES;
     p.message = [NSString stringWithFormat:T(@"%@ で実行する .cu ファイル、または .cu を含むフォルダーを選択してください"), [device isEqualToString:@"cpu"] ? @"CPU" : @"GPU"];
     [NSApp activateIgnoringOtherApps:YES];
-    if ([p runModal] != NSModalResponseOK) return;
+    if ([p runModal] == NSModalResponseOK) [self accept:p.URLs device:device];
+}
+/// Copies .cu files, or folders with them, into the inbox. YES when all of them were taken.
+- (BOOL)accept:(NSArray<NSURL*>*)urls device:(NSString*)device {
     NSFileManager* fm = [NSFileManager defaultManager]; NSMutableArray* bad = [NSMutableArray new];
-    for (NSURL* u in p.URLs) {
+    for (NSURL* u in urls) {
         BOOL dir = NO; [fm fileExistsAtPath:u.path isDirectory:&dir];
         NSString* name = u.lastPathComponent;
-        if (!dir && ![name.pathExtension isEqualToString:@"cu"]) { [bad addObject:name]; continue; }
+        if (!dir && [name.pathExtension caseInsensitiveCompare:@"cu"] != NSOrderedSame) { [bad addObject:name]; continue; }
         NSString* stem = dir ? name : name.stringByDeletingPathExtension;
         NSString* target = [NSString stringWithFormat:@"%@.%@%@", stem, device, dir ? @"" : @".cu"];
         NSString* tmp = [sub(@"inbox") stringByAppendingPathComponent:[@"." stringByAppendingString:target]];
         NSString* dst = [sub(@"inbox") stringByAppendingPathComponent:target];
         if ([fm fileExistsAtPath:dst]) { [bad addObject:[name stringByAppendingString:T(@"（同じ名前が受付フォルダーにあります）")]]; continue; }
         NSError* e = nil;
-        if (![fm copyItemAtPath:u.path toPath:tmp error:&e] || ![fm moveItemAtPath:tmp toPath:dst error:&e])
+        NSString* mark = [sub(@"inbox") stringByAppendingPathComponent:[@".ready." stringByAppendingString:target]]; struct stat st; [fm removeItemAtPath:mark error:nil];
+        BOOL ok = [fm copyItemAtPath:u.path toPath:tmp error:&e];   // v6.20: the mark names this very file, so the service takes it at once instead of waiting whether it still grows
+        if (ok && !dir && lstat(tmp.fileSystemRepresentation, &st) == 0) [[NSString stringWithFormat:@"%llu %llu\n", (unsigned long long)st.st_ino, (unsigned long long)st.st_size] writeToFile:mark atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        if (!ok || ![fm moveItemAtPath:tmp toPath:dst error:&e])
             [bad addObject:[NSString stringWithFormat:T(@"%@（%@）"), name, e.localizedDescription]];
     }
     if (bad.count) {
-        NSAlert* a = [NSAlert new]; a.messageText = T(@"受付フォルダーに追加できなかったものがあります");
-        a.informativeText = [[bad componentsJoinedByString:@"\n"] stringByAppendingString:T(@"\n\n.cu ファイル、または .cu を含むフォルダーを選択してください。")];
-        [a runModal];
+        [self placeAlert:T(@"受付フォルダーに追加できなかったものがあります") text:[[bad componentsJoinedByString:@"\n"] stringByAppendingString:T(@"\n\n.cu ファイル、または .cu を含むフォルダーを選択してください。")]];
     }
     [self refresh];
+    return !bad.count;
 }
 - (void)chooseGpu { [self choose:@"gpu"]; }
 - (void)chooseCpu { [self choose:@"cpu"]; }
 - (void)setGpu { [[NSUserDefaults standardUserDefaults] setObject:@"gpu" forKey:@"device"]; [self settingsChanged]; [self refresh]; }
+- (void)checkGpuAgain { unlink(sub(@"gpu_check.txt").fileSystemRepresentation); }   // v6.23: the service checks before the next job on the GPU
 - (void)setCpu { [[NSUserDefaults standardUserDefaults] setObject:@"cpu" forKey:@"device"]; [self settingsChanged]; [self refresh]; }
 // Slider steps up to the cap the service last wrote: 256 M, 512 M, 768 M, then every 1 G (every 2 G above 64 G), and last
 // "up to the cap". Rebuilt when the menu opens, never while it is being dragged.
@@ -941,8 +1273,7 @@ static BOOL isDark(NSAppearance* a) {
 - (void)setLimit:(NSMenuItem*)i { [[NSUserDefaults standardUserDefaults] setInteger:i.tag forKey:@"runLimit"]; [self settingsChanged]; [self refresh]; }
 - (void)openPath:(NSString*)p { [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:p]]; }
 - (void)openText:(NSString*)p {
-    [[NSWorkspace sharedWorkspace] openURLs:@[[NSURL fileURLWithPath:p]] withApplicationAtURL:[NSURL fileURLWithPath:@"/System/Applications/TextEdit.app"]
-                              configuration:[NSWorkspaceOpenConfiguration configuration] completionHandler:nil];
+    older::openWith(@[[NSURL fileURLWithPath:p]], older::textEdit());
 }
 - (void)openInbox { [self openPath:sub(@"inbox")]; }
 - (void)openOutbox { [self openPath:sub(@"outbox")]; }
@@ -962,21 +1293,26 @@ static BOOL isDark(NSAppearance* a) {
 - (void)toggleLogin {
     NSFileManager* fm = [NSFileManager defaultManager];
     if ([fm fileExistsAtPath:agentPath()]) { [fm removeItemAtPath:agentPath() error:nil]; [self refresh]; return; }
+    if (translocated([NSBundle mainBundle].bundlePath)) { [self placeAlert:T(@"先に「アプリケーション」へ入れてください") text:T(@"今の場所は macOS の一時的な場所なので、次のログインのときに見つけられません。Finder で、GohanKuuda を「アプリケーション」フォルダーへ入れてから、開き直してください。")]; return; }   // v6.22
     NSAlert* a = [NSAlert new];
     a.messageText = T(@"ログイン時に GohanKuuda を起動しますか？");
     a.informativeText = [NSString stringWithFormat:T(@"次のファイルを作成します。解除する場合は、もう一度この項目を選択してください。\n%@"), agentPath()];
     [a addButtonWithTitle:T(@"起動")]; [a addButtonWithTitle:T(@"キャンセル")];
     [NSApp activateIgnoringOtherApps:YES];
     if ([a runModal] != NSAlertFirstButtonReturn) return;
-    NSDictionary* plist = @{@"Label": kAgentLabel, @"ProgramArguments": @[@"/usr/bin/open", [[NSBundle mainBundle] bundlePath]], @"RunAtLoad": @YES};
+    NSDictionary* plist = @{@"Label": kAgentLabel, @"ProgramArguments": @[@"/usr/bin/open", [[NSBundle mainBundle] bundlePath], @"--args", @"-atLogin", @"YES"], @"RunAtLoad": @YES};
     [fm createDirectoryAtPath:[agentPath() stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
     if (![plist writeToURL:[NSURL fileURLWithPath:agentPath()] error:nil]) { NSAlert* e = [NSAlert new]; e.messageText = T(@"設定ファイルを作成できませんでした"); [e runModal]; }
     [self refresh];
 }
+- (void)application:(NSApplication*)app openURLs:(NSArray<NSURL*>*)urls {
+    NSMutableArray<NSURL*>* files = [NSMutableArray new]; for (NSURL* u in urls) if (u.isFileURL) [files addObject:u];
+    if (files.count) later(^{ [self askFiles:files]; });
+}
 // v6.7: the popup. With the new place known: explain, and open again there on the first button. Else: let the person choose
 // the folder. "Later" leaves everything as it is; the menu item opens this popup again.
 - (void)askMoved {
-    if (!rootGone()) return;
+    if (self.leaving || !rootGone()) return;
     NSString* now = rootNow(); NSArray<NSString*>* x = movedTexts(now);
     [NSApp activateIgnoringOtherApps:YES];
     NSAlert* a = [NSAlert new]; a.messageText = x[0]; a.informativeText = x[1]; [a addButtonWithTitle:x[2]]; [a addButtonWithTitle:x[3]];
@@ -1034,14 +1370,78 @@ static BOOL isDark(NSAppearance* a) {
     NSAlert* b = [NSAlert new]; b.messageText = T(@"再作成しました");
     b.informativeText = [NSString stringWithFormat:T(@"残したファイル：%@"), kept.count ? [kept componentsJoinedByString:@"、"] : T(@"（なし）")]; [b runModal];
 }
-- (void)quit { [self stopService]; [NSApp terminate:nil]; }
+/// v6.25: the app takes itself off this Mac (Remove.h). The safe answer is the default button; the results stay unless the box is checked.
+- (void)takeOff {
+    NSArray<NSString*>* go = takeoff::apps(); NSString* job = ns(readKV(sub(@"status.txt"))["job"]); BOOL admin = NO; for (NSString* p in go) admin |= needsAdmin(p); const NSUInteger n = takeoff::results();
+    NSAlert* a = [NSAlert new]; a.messageText = T(@"GohanKuuda を、この Mac から取り除きますか？"); NSMutableString* t = [T(@"アプリ、計算用の部品、ログイン時の起動の設定、キャッシュを、一つのフォルダーにまとめてゴミ箱に入れます。ゴミ箱を空にするまでは、元に戻せます。") mutableCopy];
+    if (go.count) [t appendFormat:@"\n\n%@", [go componentsJoinedByString:@"\n"]]; if (job.length) [t appendFormat:@"\n\n%@", T(@"実行中の計算は、止まります。")];
+    if (admin) [t appendFormat:@"\n\n%@", T(@"アプリは管理者が入れた物なので、このあと macOS がパスワードを尋ねます。パスワードは macOS だけが受け取り、GohanKuuda には渡りません。")];
+    a.informativeText = t; a.showsSuppressionButton = YES; a.suppressionButton.title = [NSString stringWithFormat:T(@"計算の結果（%lu 件）と設定も、ゴミ箱に入れる"), (unsigned long)n]; a.suppressionButton.state = NSControlStateValueOff;
+    [a addButtonWithTitle:T(@"やめる")]; NSButton* yes = [a addButtonWithTitle:T(@"ゴミ箱に入れる")]; if (GK_SINCE(11.0)) yes.hasDestructiveAction = YES;
+    if ([self answer:a] != NSAlertSecondButtonReturn) return;
+    const BOOL all = a.suppressionButton.state == NSControlStateValueOn, was = self.paused; auto no = [&](NSString* why) {   // nothing has changed: go on as before
+        self.leaving = NO; self.paused = was; if (!was) [self startService]; [self refresh];
+        NSAlert* c = [NSAlert new]; c.alertStyle = NSAlertStyleWarning; c.messageText = T(@"取り除いていません"); c.informativeText = [NSString stringWithFormat:T(@"何も変えていません。\n理由：%@"), why]; [c addButtonWithTitle:T(@"閉じる")]; [self answer:c]; };
+    for (NSString* p in go) if (access(p.stringByDeletingLastPathComponent.fileSystemRepresentation, W_OK)) { no(T(@"アプリのあるフォルダーを変える権限が、このアカウントにありません。管理者のアカウントで取り除いてください。")); return; }
+    for (NSString* p in go) if (needsAdmin(p)) if (NSString* why = takeOver(p, T(@"GohanKuuda を、この Mac から取り除きます。"))) { no(why); return; }
+    [NSApp.applicationIconImage TIFFRepresentation]; [self.buttons.window orderOut:nil]; [self.mini show:NO]; self.paused = self.leaving = YES;   // the picture is read before the app moves; paused: nothing starts the service again
+    [self stopService]; for (int i = 0; i < 100 && takeoff::inUse(); ++i) [NSThread sleepForTimeInterval:0.2];
+    if (takeoff::inUse()) { no(T(@"計算が終わりません。少し待ってから、もう一度試してください。")); return; }
+    dispatch_sync(watch::line(), ^{}); const BOOL en = english(); const takeoff::Result r = takeoff::collect(all); if (r.error) { no(r.error); return; }
+    watch::off();   // v6.26
+    NSUserDefaults* d = [NSUserDefaults standardUserDefaults]; NSMutableDictionary* v = [[d volatileDomainForName:NSArgumentDomain] mutableCopy] ?: [NSMutableDictionary new]; v[@"uiLanguage"] = en ? @"en" : @"ja"; [d setVolatileDomain:v forName:NSArgumentDomain];   // the settings may be gone: the last message keeps its language
+    NSAlert* b = [NSAlert new]; b.messageText = r.failed.count ? T(@"GohanKuuda を取り除きました。一部は残っています") : T(@"GohanKuuda を取り除きました"); NSMutableArray* x = [NSMutableArray new];
+    [x addObject:r.where ? [NSString stringWithFormat:T(@"ゴミ箱に入れられなかったので、次の場所にまとめました。\n%@"), r.where] : T(@"取り除いた物は、ゴミ箱の「取り除いた GohanKuuda」で始まるフォルダーに、まとめてあります。元の場所の一覧も入っています。")];
+    if (!all) [x addObject:T(@"計算の結果と設定は、残してあります。もう一度入れると、続きから使えます。")];
+    if (r.failed.count) [x addObject:[NSString stringWithFormat:@"%@\n%@", T(@"取り除けなかった物"), [r.failed componentsJoinedByString:@"\n"]]];
+    if (NSArray<NSString*>* c = takeoff::copies(); c.count) { NSString* l = [[c subarrayWithRange:NSMakeRange(0, MIN(c.count, 3u))] componentsJoinedByString:@"\n"]; if (c.count > 3) l = [l stringByAppendingFormat:@"\n%@", [NSString stringWithFormat:T(@"（ほか %lu 個）"), (unsigned long)c.count - 3]]; [x addObject:[NSString stringWithFormat:@"%@\n%@", T(@"ほかの場所にある写しには、触れていません。"), l]]; }
+    b.informativeText = [x componentsJoinedByString:@"\n\n"]; [b addButtonWithTitle:T(@"閉じる")]; [self answer:b];
+    if (all) {   // what AppKit has kept since. The menu disappears first
+        if (self.item) [[NSStatusBar systemStatusBar] removeStatusItem:self.item]; self.item = nil; [NSApp hide:nil]; [CATransaction flush];
+        takeoff::forgetSettings(12);
+    }
+    [self leave];
+}
+/// v6.26, in gohankuuda_tidy: the app has been put in the Trash (or is gone), and the rest is still here
+- (void)tidyAfter:(NSString*)app trashed:(BOOL)trashed {
+    NSAlert* a = [NSAlert new]; a.messageText = trashed ? T(@"GohanKuuda がゴミ箱に入りました。残りも片づけますか？") : T(@"GohanKuuda が見つかりません。残りを片づけますか？");
+    NSMutableString* t = [T(@"計算用の部品、ログイン時の起動の設定、キャッシュが、この Mac に残っています。「片づける」を押すと、一つのフォルダーにまとめてゴミ箱に入れます。ゴミ箱を空にするまでは、元に戻せます。") mutableCopy];
+    if (takeoff::inUse() && !readKV(sub(@"status.txt"))["job"].empty()) [t appendFormat:@"\n\n%@", T(@"実行中の計算は、止まります。")]; [t appendFormat:@"\n\n%@", T(@"別の版に入れ替えている途中なら、「残しておく」を押してください。")];
+    a.informativeText = t; a.showsSuppressionButton = YES; a.suppressionButton.title = [NSString stringWithFormat:T(@"計算の結果（%lu 件）と設定も、ゴミ箱に入れる"), (unsigned long)takeoff::results()]; a.suppressionButton.state = NSControlStateValueOff;
+    [a addButtonWithTitle:T(@"片づける")]; [a addButtonWithTitle:T(@"残しておく")]; a.window.level = NSFloatingWindowLevel;
+    __block BOOL back = NO; NSTimer* w = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer*) { if (back || !watch::isApp(app, gBundleId)) return; back = YES; [NSApp stopModalWithCode:NSModalResponseStop];   // it is there again: nothing to ask
+        [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO]; }];
+    [[NSRunLoop currentRunLoop] addTimer:w forMode:NSRunLoopCommonModes]; const NSModalResponse r = [self answer:a]; [w invalidate]; if (back || watch::isApp(app, gBundleId)) return;
+    if (r == NSAlertSecondButtonReturn) { unlink(watch::agent().fileSystemRepresentation); watch::off(); return; }
+    if (r != NSAlertFirstButtonReturn) return;
+    [a.window orderOut:nil]; const BOOL all = a.suppressionButton.state == NSControlStateValueOn, en = english(); takeoff::Result q; if (!watch::end()) q.error = T(@"計算が終わりません。次のログインのときに、もう一度お尋ねします。"); else q = takeoff::collect(all);
+    NSUserDefaults* d = [NSUserDefaults standardUserDefaults]; NSMutableDictionary* v = [[d volatileDomainForName:NSArgumentDomain] mutableCopy] ?: [NSMutableDictionary new]; v[@"uiLanguage"] = en ? @"en" : @"ja"; [d setVolatileDomain:v forName:NSArgumentDomain];
+    NSAlert* b = [NSAlert new]; NSMutableArray* x = [NSMutableArray new]; [b addButtonWithTitle:T(@"閉じる")];
+    if (q.error) { b.alertStyle = NSAlertStyleWarning; b.messageText = T(@"片づけていません"); b.informativeText = [NSString stringWithFormat:T(@"何も変えていません。\n理由：%@"), q.error]; [self answer:b]; return; }
+    b.messageText = q.failed.count ? T(@"残りを片づけました。一部は残っています") : T(@"残りを片づけました");
+    [x addObject:q.where ? [NSString stringWithFormat:T(@"ゴミ箱に入れられなかったので、次の場所にまとめました。\n%@"), q.where] : T(@"取り除いた物は、ゴミ箱の「取り除いた GohanKuuda」で始まるフォルダーに、まとめてあります。元の場所の一覧も入っています。")];
+    if (!all) [x addObject:T(@"計算の結果と設定は、残してあります。もう一度入れると、続きから使えます。")];
+    if (q.failed.count) [x addObject:[NSString stringWithFormat:@"%@\n%@", T(@"取り除けなかった物"), [q.failed componentsJoinedByString:@"\n"]]];
+    b.informativeText = [x componentsJoinedByString:@"\n\n"]; [self answer:b]; if (all) { [NSApp hide:nil]; [CATransaction flush]; takeoff::forgetSettings(12); }
+    watch::off();
+}
+- (void)leave { exit(0); }   // not terminate: that would write settings and files again
+- (void)quit {
+    [self stopService];
+    NSApp.modalWindow.preventsApplicationTerminationWhenModal = NO;   // v6.18: macOS refuses to end an app with an open alert, and the service has ended already
+    [NSApp terminate:nil];
+}
 - (void)applicationWillTerminate:(NSNotification*)n { [self stopService]; }
 @end
 
 int main(int argc, const char** argv) {
     @autoreleasepool {
+        if ([@(argv[0] ?: "").lastPathComponent isEqualToString:watch::kName]) return watch::run([NSBundle mainBundle].executablePath);   // v6.26
         gRoot = [[[NSBundle mainBundle] bundlePath] stringByDeletingLastPathComponent];
         gAppName = [[[NSBundle mainBundle] bundlePath] lastPathComponent];
+        if ((gKit = kitIn([NSBundle mainBundle].resourcePath))) {   // v6.20: one package; its working folder is the person's own, and it is there as long as the service is
+            gRoot = kitHome(); gAppName = @"gohankuuda_resident"; [[NSFileManager defaultManager] createDirectoryAtPath:gRoot withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions: @0700} error:nil];
+        }
         gRootRef = [[NSURL fileURLWithPath:gRoot isDirectory:YES] fileReferenceURL];   // v6.7
         gAppRef = [[NSBundle mainBundle].bundleURL fileReferenceURL]; gBundleId = [NSBundle mainBundle].bundleIdentifier;   // v6.8
         NSApplication* app = [NSApplication sharedApplication];

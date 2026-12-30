@@ -8,7 +8,7 @@
 //   inbox/NAME.gpu.cu  or  a folder named NAME.gpu          -> run on the GPU even when DEFAULT_DEVICE=cpu
 // Results go to outbox/<time>_<NAME>/: build.log, run.log, result.txt, ssd2cuda.status (the program's own status
 // file, the one the shared menu bar Monitor reads), and the sources as they were given.
-// One job at a time. Each job waits while the 1-minute load is 6 or more (at most 10 minutes), runs at nice 10, and has
+// One job at a time. Each job waits while the 1-minute load of the other programs is 6 or more, or the number of processors when its program was built before and less than 40% of them are free (at most 10 minutes), runs at nice 10, and has
 // time limits (build 300 s, run 60 s; RUN_LIMIT in the environment changes the run limit). A job that is still being
 // copied (changed in the last 3 seconds) is left for the next scan. status.txt says what the service is doing.
 // Stop it with Ctrl-C or SIGTERM; a running job is stopped and recorded as "stopped". It also stops when the program
@@ -52,6 +52,7 @@
 //   writes <root>/clean_now: then those older than an hour go. What is removed and what never is: Cleanup.h. clean.txt says what
 //   the last cleanup did. The jobs' results (outbox/) are never touched.
 #include "SafeMax.h"
+#include "Programs.h"
 #include "Cleanup.h"
 #include <cerrno>
 #include <climits>
@@ -128,7 +129,7 @@ static Mem memNow() {
     host_page_size(mach_host_self(), &page);
     if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &cnt) == KERN_SUCCESS)
         m.avail = (uint64_t(vm.free_count) + vm.inactive_count) * page;
-    m.reserve = std::max<uint64_t>(2ull << 30, m.total / 8);
+    m.reserve = std::min(std::max<uint64_t>(2ull << 30, m.total / 8), m.total / 4);   // v6.23: a Mac with 4 GB never had 2 GB to spare, and no job ever ran
     m.usable = m.avail > m.reserve ? m.avail - m.reserve : 0;
     m.gpuWorkingSet = num(gGpu["gpu_working_set"]); m.gpuMaxBuffer = num(gGpu["gpu_max_buffer"]); m.unified = gGpu["gpu_unified"] == "1";
     m.gpuMax = m.unified ? std::min(m.gpuWorkingSet, m.usable) : m.gpuWorkingSet;
@@ -189,11 +190,30 @@ static void logLine(const std::string& m) {
     fputs(line.c_str(), stdout); fflush(stdout);
     if (FILE* f = fopen((gRoot + "/service.log").c_str(), "a")) { fputs(line.c_str(), f); fclose(f); }
 }
+/// "name=value" lines of a small file in the service's folder
+static std::map<std::string, std::string> pairs(const std::string& path) {
+    std::map<std::string, std::string> m; FILE* f = fopen(path.c_str(), "r"); if (!f) return m;
+    char line[512]; while (fgets(line, sizeof line, f)) { std::string l = line; l.erase(l.find_last_not_of("\r\n") + 1); const auto eq = l.find('='); if (eq != std::string::npos) m[l.substr(0, eq)] = l.substr(eq + 1); }
+    fclose(f); return m;
+}
+// v6.23: can this Mac's GPU be used? A Mac without a Metal GPU, and one whose GPU or driver gives wrong answers, had only failing jobs. Before the first
+// job on the GPU a small program with known answers runs there (gpu_check.cu). Its result is kept in gpu_check.txt for this GPU, this macOS and this
+// engine. When it is bad, jobs run on the CPU until the menu asks for another check (it removes the file). "running" that is left over means that the
+// Mac or the app stopped during the check: the GPU is not tried again by itself then.
+static std::string gGpuKey; static bool gChecking = false;
+static std::string checkProgram() { return gRoot + "/gohankuuda_gpucheck"; }
+static std::pair<std::string, std::string> gpuState() {   // none, new, checking, ok, bad; and why
+    if (gGpu["gpu_name"] == "none") return {"none", "no Metal GPU"};
+    if (gChecking) return {"checking", ""};
+    auto c = pairs(gRoot + "/gpu_check.txt"); if (gGpuKey.empty() || c["key"] != gGpuKey) return {"new", ""};
+    return c["result"] == "ok" ? std::make_pair(std::string("ok"), std::string()) : std::make_pair(std::string("bad"), c["result"] == "running" ? std::string("the check did not end") : c["why"]);
+}
 static void status(const std::string& state, const std::string& job) {
     std::string tmp = gRoot + "/status.txt.tmp";
     if (FILE* f = fopen(tmp.c_str(), "w")) {
         fprintf(f, "state=%s\njob=%s\npid=%d\ntime=%ld\n%s", state.c_str(), job.c_str(), int(getpid()), long(time(nullptr)),
                 memLines(memNow()).c_str());
+        const auto g = gpuState(); fprintf(f, "gpu_state=%s\ngpu_why=%s\n", g.first.c_str(), g.second.c_str());
         if (gJobBudget) fprintf(f, "job_budget=%llu\njob_peak=%llu\n", (unsigned long long)gJobBudget, (unsigned long long)gPeak);
         fclose(f); rename(tmp.c_str(), (gRoot + "/status.txt").c_str());
     }
@@ -261,7 +281,7 @@ struct Guard {
 };
 static Guard* gGuard = nullptr;   // set while the job's program runs
 static void status(const std::string& state, const std::string& job);
-static int run(const std::vector<std::string>& argv, const std::string& dir, const std::string& logPath, int limit,
+static int runNow(const std::vector<std::string>& argv, const std::string& dir, const std::string& logPath, int limit,
                const std::vector<std::string>& env, const std::string& job = "") {
     std::vector<char*> a; for (auto& s : argv) a.push_back(const_cast<char*>(s.c_str())); a.push_back(nullptr);
     std::vector<std::string> envs; for (char** e = environ; *e; ++e) envs.push_back(*e);
@@ -299,13 +319,43 @@ static int run(const std::vector<std::string>& argv, const std::string& dir, con
         if (!why && upTime() - start > limit) why = -2;
         if (why) {
             kill(-pid, SIGTERM);
-            for (int i = 0; i < (why == -2 || why == -3 ? 50 : 10) && waitpid(pid, &st, WNOHANG) == 0; ++i) usleep(100000);
+            for (int i = 0; i < (why == -2 || why == -3 ? 50 : why == -5 ? 30 : 10) && waitpid(pid, &st, WNOHANG) == 0; ++i) usleep(100000);
             kill(-pid, SIGKILL); waitpid(pid, &st, 0);
             return why;
         }
         usleep(gJobBudget ? 50000 : 200000);
     }
     return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+}
+// v6.20: the load that this service's own jobs left behind. The 1-minute load goes on showing a job for minutes after its end, so a second job
+// waited for the first one although nothing else was running. The share of the jobs is worked out from the processor time they used, at most 4.
+static double gOwn = 0, gOwnAt = 0;
+static double ownLoad() { return gOwn * exp(-(upTime() - gOwnAt) / 60); }
+static double otherLoad() { return load1() - std::min(4.0, ownLoad()); }
+static int run(const std::vector<std::string>& argv, const std::string& dir, const std::string& logPath, int limit,
+               const std::vector<std::string>& env, const std::string& job = "") {
+    auto used = [] { rusage u{}; getrusage(RUSAGE_CHILDREN, &u); return double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6; };
+    const double c = used(), t = upTime(); const int rc = runNow(argv, dir, logPath, limit, env, job); const double took = std::max(upTime() - t, 0.01), left = ownLoad();
+    gOwn = left + (used() - c) / took * (1 - exp(-took / 60)); gOwnAt = upTime(); return rc;
+}
+// v6.21: how much of the processors is free, measured over the next second. The load is an average over a minute: after an installation it was 12 while
+// the processors were free again, and a program that only had to be started waited 90 seconds.
+static double idleNow() {
+    auto ticks = [](host_cpu_load_info_data_t& c) {
+        mach_msg_type_number_t n = HOST_CPU_LOAD_INFO_COUNT; const mach_port_t h = mach_host_self();
+        const bool ok = host_statistics(h, HOST_CPU_LOAD_INFO, reinterpret_cast<host_info_t>(&c), &n) == KERN_SUCCESS; mach_port_deallocate(mach_task_self(), h); return ok;
+    };
+    host_cpu_load_info_data_t a{}, b{}; if (!ticks(a)) return 0;
+    sleep(1); if (!ticks(b)) return 0;
+    double all = 0; for (int i = 0; i < CPU_STATE_MAX; ++i) all += double(uint32_t(b.cpu_ticks[i] - a.cpu_ticks[i]));   // the counters run over
+    return all > 0 ? double(uint32_t(b.cpu_ticks[CPU_STATE_IDLE] - a.cpu_ticks[CPU_STATE_IDLE])) / all : 0;
+}
+// v6.21: live.raw is the moving picture that sample_stars.cu shows while it runs (7 MB). It removes the file itself, but not when it had to be killed.
+// Only a file with its mark is removed; another program's file of the same name stays.
+static void dropLive(const std::string& work) {
+    const std::string p = work + "/src/live.raw"; const int f = open(p.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK); if (f < 0) return;
+    struct stat s; char m[8] = {}; const bool ours = fstat(f, &s) == 0 && S_ISREG(s.st_mode) && read(f, m, 8) == 8 && memcmp(m, "GKLIVE01", 8) == 0;
+    close(f); if (ours) unlink(p.c_str());
 }
 static std::string code(int c) {
     if (c == -1) return "could not start"; if (c == -2) return "over the time limit"; if (c == -3) return "stopped";
@@ -325,8 +375,51 @@ static std::string sha(const std::string& p) {
     return hex;
 }
 
+// v6.20: the menu puts a whole file into the inbox by renaming it, and leaves <inbox>/.ready.<name> with the file's number and size.
+// Such a file is taken at once; any other may still be copied, so it must have been quiet for 3 seconds.
+static std::string readyMark(const std::string& name) { return gRoot + "/inbox/.ready." + name; }
+static bool ready(const std::string& name) {
+    struct stat s; unsigned long long id = 0, size = 0; FILE* f = fopen(readyMark(name).c_str(), "r"); if (!f) return false;
+    const bool ok = fscanf(f, "%llu %llu", &id, &size) == 2; fclose(f);
+    return ok && lstat((gRoot + "/inbox/" + name).c_str(), &s) == 0 && S_ISREG(s.st_mode) && s.st_ino == id && (unsigned long long)s.st_size == size;
+}
+static bool anyReady() {
+    bool yes = false; if (DIR* d = opendir((gRoot + "/inbox").c_str())) { while (dirent* e = readdir(d)) yes |= e->d_name[0] != '.' && ready(e->d_name); closedir(d); }
+    return yes;
+}
+
+/// The GPU's fixed memory limits (the probe is next to the service; without it the GPU numbers read 0). At start, and before a job while there is no GPU.
+static void probeGpu() {
+    const std::string probe = gRoot + "/gohankuuda_memprobe", out = gRoot + "/memprobe.txt";   // run without a shell: its output goes to a file, then is read
+    unlink(out.c_str());
+    if (access(probe.c_str(), X_OK) == 0 && run({probe}, gRoot, out, 30, {}) == 0) { gGpu.clear(); for (const auto& p : pairs(out)) gGpu[p.first] = p.second; }
+    if (access(checkProgram().c_str(), X_OK) == 0) {   // v6.23
+        char os[64] = ""; size_t n = sizeof os - 1; sysctlbyname("kern.osversion", os, &n, nullptr, 0);
+        gGpuKey = gGpu["gpu_name"] + " | " + os + " | " + sha(checkProgram()).substr(0, 16);
+    }
+}
+/// v6.23: empty when the GPU can be used, else why not. Runs the check when it has not been run yet.
+static std::string gpuProblem(const std::string& id) {
+    auto g = gpuState(); if (g.first == "none") { probeGpu(); g = gpuState(); }
+    if (g.first == "none" || g.first == "bad") return g.second;
+    if (g.first == "ok" || gGpuKey.empty()) return "";
+    const std::string file = gRoot + "/gpu_check.txt", log = gRoot + "/gpu_check.log";
+    auto note = [&](const std::string& result, const std::string& why) {
+        const std::string tmp = file + ".tmp"; FILE* f = fopen(tmp.c_str(), "w"); if (!f) return false;
+        fprintf(f, "key=%s\nresult=%s\nwhy=%s\ntime=%s\n", gGpuKey.c_str(), result.c_str(), why.c_str(), now("%Y-%m-%d %H:%M:%S").c_str());
+        const bool ok = fflush(f) == 0 && fcntl(fileno(f), F_FULLFSYNC) != -2; return fclose(f) == 0 && ok && rename(tmp.c_str(), file.c_str()) == 0;
+    };
+    logLine("checking the GPU " + gGpu["gpu_name"] + " with a small program"); if (!note("running", "")) return "";
+    gChecking = true; status("building", id); unlink(log.c_str()); const double t = upTime(); const std::string most = getenv("GOHANKUUDA_CHECK_LIMIT") ? getenv("GOHANKUUDA_CHECK_LIMIT") : "";   // for tests
+    const int rc = run({checkProgram()}, gRoot, log, digits(most) && num(most) ? int(num(most)) : 90, {"SSD2CUDA_DEVICE=gpu", "SSD2CUDA_NO_CPU_FALLBACK=1", "SSD2CUDA_REPORT_DEVICE=1", "SSD2CUDA_STATUS=" + gRoot + "/gpu_check.status"});
+    gChecking = false; unlink((gRoot + "/gpu_check.status").c_str());
+    if (rc == -3 || rc == -5 || rc == -1) { unlink(file.c_str()); logLine("the GPU check was stopped"); return ""; }
+    const std::string why = rc == 0 ? "" : rc == -2 ? "the check took too long" : rc == 1 ? "wrong answers" : rc == 3 ? "it refuses the programs" : "the check failed (" + code(rc) + ")";
+    note(rc == 0 ? "ok" : "bad", why); char s[32]; snprintf(s, sizeof s, " (%.1f s)", upTime() - t);
+    logLine(rc == 0 ? std::string("the GPU computes right") + s : "the GPU cannot be used: " + why + s + "; jobs run on the CPU"); return why;
+}
 static void job(const std::string& name) {
-    std::string in = gRoot + "/inbox/" + name;
+    std::string in = gRoot + "/inbox/" + name; unlink(readyMark(name).c_str());
     // The device: a name ending in .cpu or .gpu decides; otherwise DEFAULT_DEVICE (set by the menu bar app), else the GPU.
     std::string def = setting("device", "DEFAULT_DEVICE");   // read once, when the job is taken
     bool dir = isDir(in), forceCpu = endsWith(name, ".cpu") || endsWith(name, ".cpu.cu"),
@@ -346,24 +439,35 @@ static void job(const std::string& name) {
     std::sort(files.begin(), files.end());
     std::string result = work + "/result.txt";
     gJobId = id; unlink((gRoot + "/stop_job").c_str());   // a request for an earlier job
+    std::string noGpu; if (!cpu) { noGpu = gpuProblem(id); cpu = !noGpu.empty(); }   // v6.23
     FILE* r = fopen(result.c_str(), "w");
+    if (!noGpu.empty()) { fprintf(r, "device_asked=gpu\ndevice_why=%s\n", noGpu.c_str()); logLine("job " + id + ": on the CPU, because this GPU cannot be used: " + noGpu); }
     fprintf(r, "job=%s\nreceived=%s\ndevice=%s\nengine=%s\n", id.c_str(), now("%Y-%m-%d %H:%M:%S").c_str(), cpu ? "cpu" : "gpu", gEngine.c_str());
     fprintf(r, "s2cc=%s\n", sha(gEngine + "/build/s2cc").c_str());
     for (auto& f : files) fprintf(r, "source %s %s\n", sha(f).c_str(), f.substr(src.size() + 1).c_str());
     std::string verdict;
     if (std::none_of(files.begin(), files.end(), [](const std::string& f) { return endsWith(f, ".cu"); })) verdict = "no .cu file";
     else {
-        logLine("job " + id + ": waiting for load below 6 (now " + std::to_string(load1()) + ")");
+        const std::string key = dir ? "" : programs::key(gEngine, files, sha);   // v6.20: a program that was built before is used again
+        // Building is the heavy part. A job whose program is there already may start while the other programs use every processor once.
+        const bool there = !key.empty() && access((gRoot + "/programs/" + key + ".sum").c_str(), R_OK) == 0;
+        const double most = there ? std::max(6.0, double(sysconf(_SC_NPROCESSORS_ONLN))) : 6.0;
+        logLine("job " + id + ": waiting for load below " + std::to_string(int(most)) + " (now " + std::to_string(load1()) + ")");
         status("waiting", id);
-        for (int i = 0; i < 300 && load1() >= 6 && !gStop && !stopAsked(); ++i) sleep(2);
-        fprintf(r, "load_before=%.2f\n", load1());
+        for (int i = 0; i < 300 && otherLoad() >= most && !gStop && !stopAsked(); ++i) {
+            if (there) { const double idle = idleNow(); if (idle >= 0.4) { logLine("job " + id + ": the load is high, but " + std::to_string(int(idle * 100)) + "% of the processors are free now"); break; } }
+            sleep(there ? 1 : 2);
+        }
+        fprintf(r, "load_before=%.2f\nload_own=%.2f\n", load1(), ownLoad());
         if (stopAsked()) verdict = "stopped from the menu before run";
         else {
         status("building", id); logLine("job " + id + ": building");
         std::vector<std::string> b = {gEngine + "/build/s2cc"}; b.insert(b.end(), files.begin(), files.end());
         b.push_back("-I" + src); b.push_back("-I" + gEngine + "/third_party/cuda-samples/Common"); b.push_back("-o"); b.push_back(work + "/program");
-        int bc = run(b, src, work + "/build.log", 300, {});
-        fprintf(r, "build=%s\n", code(bc).c_str());
+        const bool kept = !key.empty() && programs::take(gRoot, key, work + "/program", sha);
+        int bc = kept ? 0 : run(b, src, work + "/build.log", 300, {});
+        if (kept) logLine("job " + id + ": the program was built before, used again"); else if (bc == 0 && !key.empty()) programs::keep(gRoot, key, work + "/program", sha);
+        fprintf(r, "build=%s\nbuild_kept=%d\n", code(bc).c_str(), int(kept));
         if (bc == -5) verdict = "stopped from the menu before run";
         else if (bc != 0) verdict = "build failed (" + code(bc) + ")";
         else {
@@ -448,7 +552,7 @@ static void job(const std::string& name) {
     fprintf(r, "load_after=%.2f\nfinished=%s\nverdict=%s\n", load1(), now("%Y-%m-%d %H:%M:%S").c_str(), verdict.c_str());
     fclose(r);
     std::string out = gRoot + "/outbox/" + id;
-    rename(work.c_str(), out.c_str()); gJobId.clear(); unlink((gRoot + "/stop_job").c_str());
+    dropLive(work); rename(work.c_str(), out.c_str()); gJobId.clear(); unlink((gRoot + "/stop_job").c_str());
     logLine("job " + id + ": " + verdict + " -> outbox/" + id);
 }
 
@@ -524,20 +628,11 @@ int main(int argc, char** argv) {
                 fclose(r);
             }
             std::string out = gRoot + "/outbox/" + id;
+            dropLive(w);
             if (rename(w.c_str(), out.c_str()) == 0) logLine("job " + id + ": interrupted earlier (the service ended during it) -> outbox/" + id);
         }
     }
-    // The GPU's fixed memory limits, once (the probe is next to the service; without it the GPU numbers read 0).
-    {   // run the probe without a shell: its output goes to a file in the service's folder, then is read
-        std::string probe = gRoot + "/gohankuuda_memprobe", out = gRoot + "/memprobe.txt";
-        unlink(out.c_str());
-        if (access(probe.c_str(), X_OK) == 0 && run({probe}, gRoot, out, 30, {}) == 0)
-            if (FILE* p = fopen(out.c_str(), "r")) {
-                char line[512];
-                while (fgets(line, sizeof line, p)) { std::string l = line; l.erase(l.find_last_not_of("\r\n") + 1); auto eq = l.find('='); if (eq != std::string::npos) gGpu[l.substr(0, eq)] = l.substr(eq + 1); }
-                fclose(p);
-            }
-    }
+    probeGpu();
     unlink((gRoot + "/clean_now").c_str());   // a request to an earlier service
     Mem m0 = memNow();
     logLine("started: inbox " + gRoot + "/inbox, engine " + gEngine + ", s2cc " + sha(gEngine + "/build/s2cc").substr(0, 12) +
@@ -552,14 +647,14 @@ int main(int argc, char** argv) {
                 std::string n = e->d_name, p = gRoot + "/inbox/" + n;
                 if (n[0] == '.') continue;
                 if (!isDir(p) && !endsWith(n, ".cu")) continue;
-                if (time(nullptr) - newest(p) < 3) continue;   // still being copied
+                if (!::ready(n) && time(nullptr) - newest(p) < 3) continue;   // still being copied
                 ready.push_back(n);
             }
             closedir(d);
         }
         std::sort(ready.begin(), ready.end());
         if (!ready.empty()) { job(ready[0]); ran = true; }
-        else { tidy(ran); ran = false; for (int i = 0; i < 10 && !gStop; ++i) usleep(200000); }
+        else { tidy(ran); ran = false; for (int i = 0; i < 10 && !gStop && !anyReady(); ++i) usleep(200000); }
     }
     status("stopped", "");
     logLine(gAlone ? "stopped (the program that started this service ended)" : "stopped");

@@ -28,7 +28,7 @@ Choose a name to read the program. "Save This Document…" saves it where you li
 
 [Chapter 2 of the specification](SPECIFICATION.md#2-converter) says how to convert a program in Terminal.
 
-## Demo videos
+## Experimental films
 
 Choose a picture to open YouTube in your browser.
 
@@ -50,7 +50,7 @@ Copper bars, plasma, a rotozoomer, a tunnel and metaballs. Drawn at 480x270 and 
 
 Polygons, shaders, shadows, reflections, motion blur and 200,000 particles.
 
-### Test No. 4: FACTORY, a real-time megademo (2 minutes 53 seconds; flashing lights)
+### Test No. 4: FACTORY (2 minutes 53 seconds; flashing lights)
 
 [![An old factory in sepia: two workers raising hammers at an anvil, a faint clock face, and machine code scrolling on the left](demo_no4.jpg)](https://www.youtube.com/watch?v=rffAoymESNg)
 

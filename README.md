@@ -53,7 +53,7 @@ Click a picture to watch the video on YouTube.
 
 The music is a part of J.S. Bach's Prelude in C major, BWV 846; it is not a recording, but was computed from the score.
 
-**[Test No. 2: an old-school megademo (40 seconds)](https://www.youtube.com/watch?v=Pk28UInG_nE)**
+**[Test No. 2: a film in the style of old-school megademos (40 seconds)](https://www.youtube.com/watch?v=Pk28UInG_nE)**
 
 [![Metaballs reflecting a red and white checkered floor, with a scrolling message below](docs/demo_no2.jpg)](https://www.youtube.com/watch?v=Pk28UInG_nE)
 

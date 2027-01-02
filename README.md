@@ -43,7 +43,7 @@ All were computed from [examples/gallery.cu](examples/gallery.cu) on the built-i
 For the video, all 450 frames (3.7 GB) were kept in pseudo VRAM; this GPU has at most 1.5 GB of VRAM.
 The video plays at normal playback speed, not at the speed of the computation. Computing the 450 frames took 9.6 seconds; with reading them back and encoding the video, it took 20.7 seconds.
 
-### Demo videos
+### Experimental films
 
 Click a picture to watch the video on YouTube.
 
@@ -65,14 +65,14 @@ Copper bars, plasma, a rotozoomer, a tunnel and metaballs. Drawn at 480x270 and 
 
 Polygons, shaders, shadows, reflections, motion blur and 200,000 particles.
 
-**[Test No. 4: FACTORY, a real-time megademo (2 minutes 53 seconds; flashing lights)](https://www.youtube.com/watch?v=rffAoymESNg)**
+**[Test No. 4: FACTORY (2 minutes 53 seconds; flashing lights)](https://www.youtube.com/watch?v=rffAoymESNg)**
 
 [![An old factory in sepia: two workers raising hammers at an anvil, a faint clock face, and machine code scrolling on the left](docs/demo_no4.jpg)](https://www.youtube.com/watch?v=rffAoymESNg)
 
 Hammers, presses, gears and workers all follow the same musical score. The text on the left is the program's own machine code.
 
 The pictures and the music of all four videos were computed by programs written in the style of CUDA, on the CPU of the same 2015 iMac (Intel Core i7-5775R). The GPU and pseudo VRAM were not used.
-The programs for these videos are not included in this repository. The videos are not recordings of real-time playback. The No. 4 program also runs in real time in its own window, where it lowers the level of detail when the load is high; its video was exported from the same program at a fixed level of detail.
+The programs for these videos are not included in this repository. The videos are not recordings of real-time playback. They are films: the programs computed the pictures and the sound, which were then exported as videos.
 
 ## Requirements
 
